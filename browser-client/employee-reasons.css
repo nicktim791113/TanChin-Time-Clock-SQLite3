@@ -1,0 +1,10 @@
+.employee-reasons[hidden] { display: none; }
+.employee-reasons { display: grid; min-width: 0; gap: .5rem; padding: .6rem; border: 1px solid #becfdb; border-radius: 8px; }
+.admin-paper-field-grid > .employee-reasons { grid-column: 1 / -1; }
+.employee-reason-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .4rem; }
+.employee-reason-list { display: grid; gap: .4rem; }
+.employee-reason-row { display: grid; grid-template-columns: minmax(8rem, 1fr) minmax(0, 3fr); align-items: center; gap: .3rem .6rem; }
+.employee-reason-row textarea { width: 100%; min-width: 0; padding: .4rem; }
+.employee-reason-row small { grid-column: 2; color: #a12531; }
+.employee-reason-row [aria-invalid="true"] { border-color: #a12531; }
+@media(max-width:540px) { .employee-reason-row { grid-template-columns:minmax(0,1fr); } .employee-reason-row small { grid-column:1; } }

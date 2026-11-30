@@ -14,4 +14,24 @@ function normalizeRequestReason(kind, value, { maxLength = Infinity } = {}) {
     return reason;
 }
 
-module.exports = { normalizeRequestReason };
+function employeeRequestReasons(kind, body, employeeIds, { paper = false } = {}) {
+    if (!Object.hasOwn(body, 'employeeReasons')) {
+        const shared = paper ? String(body.reason || '').trim() : normalizeRequestReason(kind, body.reason, { maxLength: 2000 });
+        return new Map(employeeIds.map(id => [id, shared]));
+    }
+    const values = body.employeeReasons;
+    if (!values || typeof values !== 'object' || Array.isArray(values) ||
+        Object.keys(values).length !== employeeIds.length || Object.keys(values).some(id => !employeeIds.includes(id)) ||
+        employeeIds.some(id => !Object.hasOwn(values, id))) {
+        throw Object.assign(new Error('每人事由必須完整對應本次已選員工，不能包含其他工號。'), { status:400, statusCode:400 });
+    }
+    return new Map(employeeIds.map(id => {
+        const value = values[id];
+        if (typeof value !== 'string' || !value.trim()) {
+            throw Object.assign(new Error(`請填寫 ${id} 的申請事由。`), { status:400, statusCode:400 });
+        }
+        return [id, paper ? value.trim() : normalizeRequestReason(kind, value, { maxLength:2000 })];
+    }));
+}
+
+module.exports = { normalizeRequestReason, employeeRequestReasons };

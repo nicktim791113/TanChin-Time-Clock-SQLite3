@@ -138,9 +138,10 @@ function spRequestForm() {
         ${leave ? renderLeaveDaysAddTools({ autoHours: true, categoryKeywords: true, supervisorLayout: true }) : ''}</div>
         ${!leave ? `<div class="inline-actions">${spButton('auto-overtime-break', '恢復自動休息')}</div><p class="sp-step-note">每完整涵蓋一天的 12:20–13:00，預帶休息 40 分鐘，可修改。跨夜請核對結束日期。</p>` : ''}
         ${leave ? `${renderLeaveDaysEditor({ batch: true, autoHours: true, externalTools: true, categoryKeywords: true, supervisorSteps: true })}<div data-sp-leave-meals></div>` : ''}
-        ${spField(`${spCategoryLabel(kind)}事由（必填，至少 5 字元，空白不計）`, 'reason', 'text', '', 'minlength="5" maxlength="2000"')}${spReasonField('proxyReason')}
+        ${spField(`${spCategoryLabel(kind)}事由（必填，至少 5 字元，空白不計）`, 'reason', 'text', '', 'minlength="5" maxlength="2000"')}
+        ${typeof employeeReasonsMarkup === 'function' ? employeeReasonsMarkup('online') : ''}${spReasonField('proxyReason')}
         ${!leave && typeof cotFormPreviewHost === 'function' ? cotFormPreviewHost() : ''}
-        <label class="sp-confirm"><input type="checkbox" name="confirmApproval" required>確認替所有勾選員工代申請相同內容；多主管設定依各人審核規則送審，原單主管代辦流程保留</label>
+        <label class="sp-confirm"><input type="checkbox" name="confirmApproval" required>確認替所有勾選員工共用時段，事由依各人填寫；多主管設定依各人審核規則送審，原單主管代辦流程保留</label>
         <div class="inline-actions"><button class="primary-btn" type="submit" ${supervisorState.busy || !spCanWrite() ? 'disabled' : ''}>代送出${spCategoryLabel(kind)}申請</button>${spButton('reset-form', '重設表單')}</div>
     </form>`;
 }
@@ -217,6 +218,7 @@ function spPaint() {
         root.outerHTML = spManagement() ? renderSupervisorAssignments() : renderSupervisorWorkspace();
         setupPaperEmployeePickerSizes();
         setupLeaveDaysEditors();
+        if (typeof syncEmployeeReasons === "function") syncEmployeeReasons(spRoot()?.querySelector("[data-sp-form]"));
         spLoadLeaveMeals(spRoot()?.querySelector('[data-sp-form="leave"]')).catch(() => {});
     }
 }
@@ -268,7 +270,9 @@ renderDashboard = function renderDashboardWithSupervisor(dashboard) {
     if (identity !== supervisorState.identity) (document.querySelectorAll?.('.sp-reasons-dialog') || []).forEach((dialog) => { dialog.close(); dialog.remove(); });
     if (identity !== supervisorState.identity) Object.assign(supervisorState, { identity, data: null, assignments: null, routes: null, month: spToday().slice(0, 7),
         date: spToday(), employeeId: '', recordEmployeeIds: null, assignmentId: '', kind: 'leave', proxyView: 'create', managementView: 'review', page: 1, form: '', loading: false, busy: false, dirty: false, error: '', sequence: supervisorState.sequence + 1 });
+    const reasons = identity === supervisorState.identity && supervisorState.dirty && typeof captureEmployeeReasons === "function" ? captureEmployeeReasons(document.querySelector?.("[data-sp-form]")) : null;
     const result = spPreviousRender(dashboard);
+    if (reasons) restoreEmployeeReasons(document.querySelector("[data-sp-form]"), reasons);
     if (timing) {
         const form = document.querySelector(selector);
         restoreOvertimeTiming(form, timing);
@@ -288,6 +292,7 @@ renderSystemAdminDashboard = function renderSystemAdminWithSupervisor(dashboard)
 const spPreviousPostRender = postRenderSetup;
 postRenderSetup = function postRenderWithSupervisor() {
     spPreviousPostRender();
+    if (typeof syncEmployeeReasons === "function") syncEmployeeReasons(spRoot()?.querySelector("[data-sp-form]"));
     if (spRoot() && !supervisorState.loading && !supervisorState.error && (spManagement() ? spCanAssignments() ? !supervisorState.assignments : !supervisorState.routes : !supervisorState.data && spCanView())) spLoad();
     spLoadLeaveMeals(spRoot()?.querySelector('[data-sp-form="leave"]')).catch(() => {});
 };
@@ -459,7 +464,13 @@ handleDashboardSubmit = async function handleSupervisorSubmit(event) {
         else body.confirmApproval = fields.has('confirmApproval');
     }
     try {
-        if (operation === 'leave' || operation === 'overtime') body.reason = validateOnlineRequestReason(operation, body.reason, 2000);
+        let reasonSnapshot;
+        if (operation === 'leave' || operation === 'overtime') {
+            const reasons = typeof collectEmployeeReasons === 'function' ? collectEmployeeReasons(form) : null;
+            if (reasons) { body.employeeReasons = reasons; body.reason = reasons[body.employeeIds[0]]; }
+            else body.reason = validateOnlineRequestReason(operation, body.reason, 2000);
+            if (typeof employeeReasonsSnapshot === 'function') reasonSnapshot = employeeReasonsSnapshot(form);
+        }
         if (operation === 'overtime') {
             spSyncOvertime(form);
             body.durationHours = form.elements.durationHours.value;
@@ -496,6 +507,7 @@ handleDashboardSubmit = async function handleSupervisorSubmit(event) {
                     JSON.stringify(current.getAll('employeeIds')) !== JSON.stringify(body.employeeIds)) throw new Error('代辦對象或時段已變更，請重新確認後送出。');
             }
         }
+        if (reasonSnapshot && employeeReasonsSnapshot(form) !== reasonSnapshot) throw new Error('事由或代辦對象已變更，請重新確認後送出。');
         await spSave(operation === 'meals' ? 'meals/choice' : operation, body);
     } catch (error) { if (operation === 'overtime' && typeof cotResetForm === 'function') cotResetForm(form); spMessage(error.message); if (operation === 'leave') spLoadLeaveMeals(form, true).catch(() => {}); }
 };

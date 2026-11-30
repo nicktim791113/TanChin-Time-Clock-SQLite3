@@ -18,7 +18,7 @@ const { attachEmployeeAttendanceRoutes } = require('./employee-attendance');
 const { classifyAttendanceReport, DETAIL_CATEGORIES, DAY_MS: REPORT_DAY_MS } = require('./attendance-report');
 const { attachConditionalOvertimeRoutes, SETTINGS_PERMISSION: CONDITIONAL_OVERTIME_PERMISSION } = require('./overtime-conditional-routes');
 const { attachReportSummaryOrderRoutes } = require('./report-summary-order');
-const { normalizeRequestReason } = require('./request-reason');
+const { normalizeRequestReason, employeeRequestReasons } = require('./request-reason');
 const { attachRequestHistoryRoutes } = require('./request-history');
 const { attachLeaveEntitlementRoutes } = require('./leave-entitlement-routes');
 const { attachLeaveUsageRoutes } = require('./leave-usage');
@@ -6552,6 +6552,7 @@ function attachBrowserRoutes(server) {
       if (missingEmployeeIds.length) {
         throw createHttpError(`找不到有效的請假員工：${missingEmployeeIds.join('、')}`, 404);
       }
+      const requestReasons = employeeRequestReasons('leave', request.body, employeeIds, { paper:true });
 
       const leaveTypeId = String(request.body?.leaveTypeId || request.body?.leave_type_id || '').trim();
       const leaveType = leaveTypes.find((type) => type.id === leaveTypeId && type.enabled);
@@ -6584,7 +6585,7 @@ function attachBrowserRoutes(server) {
           start_at: startAt,
           end_at: endAt,
           ...selection,
-          reason: String(request.body?.reason || '').trim(),
+          reason: requestReasons.get(employee.id),
           status: 'approved',
           supervisor_id: supervisorId,
           supervisor_decision: 'approved',
@@ -6811,6 +6812,7 @@ function attachBrowserRoutes(server) {
       if (missingEmployeeIds.length) {
         throw createHttpError(`找不到有效的加班員工：${missingEmployeeIds.join('、')}`, 404);
       }
+      const requestReasons = employeeRequestReasons('overtime', request.body, employeeIds, { paper:true });
 
       const startAt = parseLeaveDateTime(request.body?.startDate, request.body?.startTime, '18:00');
       const endAt = parseLeaveDateTime(request.body?.endDate, request.body?.endTime, '20:00');
@@ -6847,7 +6849,7 @@ function attachBrowserRoutes(server) {
           break_minutes: period.break_minutes,
           break_source: breakSource,
           conditional_review_fingerprint: request.body?.conditionalReviewFingerprints?.[employee.id],
-          reason: String(request.body?.reason || '').trim(),
+          reason: requestReasons.get(employee.id),
           status: 'approved',
           supervisor_id: request.browserSession.employeeId,
           supervisor_decision: 'approved',

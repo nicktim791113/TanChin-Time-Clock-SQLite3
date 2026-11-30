@@ -219,3 +219,45 @@ test('month and identity transitions discard stale salary responses without leak
     resolvers[2]({ ...f.data, marker: 'private-old-data' }); await previousIdentity;
     assert.equal(vm.runInContext('saState.data', f.context), null);
 });
+
+
+test('paper cancellation follows selected approved id and hides for new, stale and paper-only rows', () => {
+    const f = adminFixture();
+    f.data.requests = [testRequest({ requestId: 'paper-a', entryMode: 'admin_paper_approved' }), testRequest({ requestId: 'paper-b', entryMode: 'admin_paper_approved' })];
+    vm.runInContext('saState.paperTargets["2026-10/085"] = "paper-b"', f.context);
+    assert.match(vm.runInContext('saPaperTable()', f.context), /data-sa-action="cancel"[^>]*data-sa-id="paper-b"/);
+    assert.doesNotMatch(vm.runInContext('saPaperTable()', f.context), /data-sa-action="cancel"[^>]*data-sa-id="paper-a"/);
+    for (const target of ['', 'stale-id']) {
+        f.context.target = target;
+        vm.runInContext('saState.paperTargets["2026-10/085"] = target', f.context);
+        assert.doesNotMatch(vm.runInContext('saPaperTable()', f.context), /data-sa-action="cancel"/);
+    }
+    vm.runInContext('saState.paperTargets["2026-10/085"] = "paper-b"', f.context);
+    f.data.permissions.review = false;
+    assert.doesNotMatch(vm.runInContext('saPaperTable()', f.context), /data-sa-action="cancel"/);
+});
+
+test('paper cancellation requires reason and review permission then refreshes while preserving other drafts', async () => {
+    const f = adminFixture();
+    f.data.requests = [testRequest({ requestId: 'paper-b', revision: 9, entryMode: 'admin_paper_approved' })];
+    vm.runInContext('saState.paperTargets["2026-10/085"] = "paper-b"; saState.draft.paper = {"2026-10/085/paper-b": {note:"remove"}, "2026-10/085/other": {note:"keep"}, "2026-10/088/": {note:"also keep"}}; saState.action = {kind:"cancel",requestId:"paper-b"}', f.context);
+    assert.match(vm.runInContext('saActionForm()', f.context), /name="reason"[^>]*required/);
+    const form = { dataset: { saForm: 'cancel', saId: 'paper-b', saRevision: '9' }, values: { reason: '   ' } };
+    await f.listeners.submit(submission(form));
+    assert.equal(f.calls.length, 0);
+    form.values.reason = '紙本登記重複';
+    f.data.permissions.review = false;
+    await f.listeners.submit(submission(form));
+    assert.equal(f.calls.length, 0);
+    f.data.permissions.review = true;
+    await f.listeners.submit(submission(form));
+    assert.equal(f.calls[0].url, '/api/browser/salary-advances/cancel');
+    assert.equal(f.calls[0].options.body.requestId, 'paper-b');
+    assert.equal(f.calls[0].options.body.revision, 9);
+    assert.equal(f.calls[0].options.body.reason, '紙本登記重複');
+    assert.ok(f.calls.some(call => call.options.method !== 'POST'));
+    assert.equal(vm.runInContext('saState.paperTargets["2026-10/085"]', f.context), '');
+    assert.equal(vm.runInContext('saState.draft.paper["2026-10/085/paper-b"]', f.context), undefined);
+    assert.equal(vm.runInContext('saState.draft.paper["2026-10/085/other"].note', f.context), 'keep');
+    assert.equal(vm.runInContext('saState.draft.paper["2026-10/088/"].note', f.context), 'also keep');
+});

@@ -9726,6 +9726,7 @@ function syncAdminPaperEmployeePicker(field) {
     if (count) count.textContent = `已選 ${checkedCount} 位 / 顯示 ${visibleCount} 位`;
     const empty = field.querySelector('[data-paper-employee-empty]');
     if (empty) empty.hidden = visibleCount > 0;
+    if (typeof syncEmployeeReasons === "function") syncEmployeeReasons(field.closest("form"));
 }
 
 function filterAdminPaperEmployeePicker(control) {
@@ -9767,9 +9768,11 @@ function resetAdminPaperCorrection(form) {
     form.querySelectorAll("option[data-paper-correction-only]").forEach((option) => option.remove());
     form.reset();
     delete form.dataset.correctionRequestId;
+    if (typeof employeeReasonDrafts !== "undefined") employeeReasonDrafts.delete(form);
     form.querySelectorAll('[data-paper-employee-checkbox]').forEach((checkbox) => {
         checkbox.checked = false;
     });
+    if (typeof syncEmployeeReasons === "function") syncEmployeeReasons(form);
     const field = form.querySelector("[data-paper-employee-field]");
     if (field) {
         filterAdminPaperEmployeePicker(field.querySelector("[data-paper-employee-search]") || field);
@@ -9961,9 +9964,10 @@ function renderAdminPaperLeaveForm(datasets = {}) {
                         <input name="approvedBy" type="text" placeholder="主管或核准人姓名">
                     </label>
                     <label class="field paper-span-6">
-                        <span>請假原因</span>
-                        <textarea name="reason" rows="2" placeholder="請假原因或紙本內容摘要"></textarea>
+                        <span>請假事由</span>
+                        <textarea name="reason" rows="2" placeholder="請假事由或紙本內容摘要"></textarea>
                     </label>
+                    ${typeof employeeReasonsMarkup === "function" ? employeeReasonsMarkup("paper") : ""}
                     <label class="field paper-span-6">
                         <span>補登備註</span>
                         <textarea name="comment" rows="2" placeholder="例如紙本已由某主管核准、單據存放位置"></textarea>
@@ -10867,6 +10871,7 @@ handleDashboardSubmit = async function handleDashboardSubmitLeaveOverride(event)
             const employeeIds = collectAdminPaperEmployeeIds(form);
             if (!employeeIds.length) throw new Error("請至少選擇一位請假員工。");
             const correctionRequestId = String(form.dataset.correctionRequestId || "");
+            const employeeReasons = !correctionRequestId && typeof collectEmployeeReasons === "function" ? collectEmployeeReasons(form) : null;
             if (correctionRequestId && employeeIds.length !== 1) {
                 throw new Error("修正補登時一次只能選擇一位請假員工。");
             }
@@ -10879,6 +10884,7 @@ handleDashboardSubmit = async function handleDashboardSubmitLeaveOverride(event)
                 body: {
                     requestId: correctionRequestId,
                     employeeIds,
+                    ...(employeeReasons && { employeeReasons }),
                     leaveTypeId: values.leaveTypeId,
                     startDate: values.startDate,
                     startTime: values.startTime,
@@ -10893,6 +10899,7 @@ handleDashboardSubmit = async function handleDashboardSubmitLeaveOverride(event)
                     comment: values.comment?.trim() || ""
                 }
             });
+            form.dataset.employeeReasonsSubmitted = "true";
             // 補登後保留目前篩選，並重建快照回到第一頁，讓新紀錄與總筆數立即可見。
             const successMessage = result.message || (correctionRequestId ? "紙本請假補登已修正。" : "紙本核准請假已補登。");
             await reloadDashboard(successMessage, "success", { resetRequestKinds: ["leave"] });
@@ -11294,6 +11301,7 @@ postRenderSetup = function postRenderPaperOvertimeNet() {
     previousPostRenderPaperOvertimeNet();
     const form = document.getElementById('admin-paper-overtime-form');
     if (form) syncPaperOvertimeNet(form);
+    if (typeof syncEmployeeReasons === "function") ["admin-paper-leave-form", "admin-paper-overtime-form"].forEach(id => syncEmployeeReasons(document.getElementById(id)));
 };
 const previousRenderPaperOvertimeDraft = renderDashboard;
 let paperOvertimeDraftIdentity = '';
@@ -11303,8 +11311,15 @@ renderDashboard = function renderDashboardWithPaperOvertimeDraft(dashboard) {
     const timing = identity === paperOvertimeDraftIdentity && current?.dataset.overtimeTimingEdited
         && !current.dataset.correctionRequestId && !current.dataset.overtimeDraftSubmitted
         ? captureOvertimeTiming(current) : null;
+    const sameReasonIdentity = identity === paperOvertimeDraftIdentity;
     paperOvertimeDraftIdentity = identity;
+    const reasonDrafts = typeof captureEmployeeReasons === "function" && sameReasonIdentity
+        ? ["admin-paper-leave-form", "admin-paper-overtime-form"].map(id => {
+            const old = document.getElementById(id);
+            return [id, old && !old.dataset.correctionRequestId && !old.dataset.employeeReasonsSubmitted ? captureEmployeeReasons(old) : null];
+        }) : [];
     const result = previousRenderPaperOvertimeDraft(dashboard);
+    reasonDrafts.forEach(([id, saved]) => { if (saved) restoreEmployeeReasons(document.getElementById(id), saved); });
     const form = document.getElementById('admin-paper-overtime-form');
     if (form && timing) {
         restoreOvertimeTiming(form, timing);
@@ -11376,9 +11391,10 @@ function renderAdminPaperOvertimeForm(datasets = {}) {
                         <input name="approvedBy" type="text" placeholder="主管或核准人姓名">
                     </label>
                     <label class="field paper-span-6">
-                        <span>加班原因</span>
-                        <textarea name="reason" rows="2" placeholder="加班原因或紙本內容摘要"></textarea>
+                        <span>加班事由</span>
+                        <textarea name="reason" rows="2" placeholder="加班事由或紙本內容摘要"></textarea>
                     </label>
+                    ${typeof employeeReasonsMarkup === "function" ? employeeReasonsMarkup("paper") : ""}
                     <label class="field paper-span-6">
                         <span>補登備註</span>
                         <textarea name="comment" rows="2" placeholder="例如紙本已由某主管核准、單據存放位置"></textarea>
@@ -11492,6 +11508,8 @@ handleDashboardSubmit = async function handleDashboardSubmitOvertimeOverride(eve
             const employeeIds = collectAdminPaperEmployeeIds(form);
             if (!employeeIds.length) throw new Error("請至少選擇一位加班員工。");
             const correctionRequestId = String(form.dataset.correctionRequestId || "");
+            const employeeReasons = !correctionRequestId && typeof collectEmployeeReasons === "function" ? collectEmployeeReasons(form) : null;
+            const reasonSnapshot = !correctionRequestId && typeof employeeReasonsSnapshot === "function" ? employeeReasonsSnapshot(form) : null;
             if (correctionRequestId && employeeIds.length !== 1) {
                 throw new Error("修正補登時一次只能選擇一位加班員工。");
             }
@@ -11507,6 +11525,7 @@ handleDashboardSubmit = async function handleDashboardSubmitOvertimeOverride(eve
                 conditionalReviewFingerprints = await cotReviewForm(form, values, employeeIds, 'employeeIds');
                 if (!conditionalReviewFingerprints || !form.isConnected || paperOvertimeSubmitting.has(form)) return;
             }
+            if (reasonSnapshot && employeeReasonsSnapshot(form) !== reasonSnapshot) throw new Error("事由或補登對象已變更，請重新確認後送出。");
             paperOvertimeSubmitting.add(form);
             lockedPaper = true;
             const result = await requestJson(endpoint, {
@@ -11523,6 +11542,7 @@ handleDashboardSubmit = async function handleDashboardSubmitOvertimeOverride(eve
                     breakMinutes: calculated.breakMinutes,
                     ...(breakSource && { breakSource }),
                     ...(conditionalReviewFingerprints && { conditionalReviewFingerprints }),
+                    ...(employeeReasons && { employeeReasons }),
                     confirmLegacyBreak: form.elements.namedItem('confirmLegacyBreak').checked,
                     reason: values.reason?.trim() || "",
                     paperNo: values.paperNo?.trim() || "",
@@ -11533,6 +11553,7 @@ handleDashboardSubmit = async function handleDashboardSubmitOvertimeOverride(eve
             // 加班補登後保留目前篩選，並重建快照回到第一頁，讓新紀錄與總筆數立即可見。
             const successMessage = result.message || (correctionRequestId ? "紙本加班補登已修正。" : "紙本核准加班已補登。");
             form.dataset.overtimeDraftSubmitted = 'true';
+            form.dataset.employeeReasonsSubmitted = 'true';
             await reloadDashboard(successMessage, "success", { resetRequestKinds: ["overtime"] });
             setFormMessage(formId, successMessage, "success");
             return;

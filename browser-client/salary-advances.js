@@ -119,9 +119,9 @@ function saPaperTable() {
     return `<p class="sa-note">每人一列。填寫金額與備註後確認儲存；切換「編輯紀錄」可修正既有補登，版本與操作紀錄持續保留。新增仍須符合活動金額及每月筆數上限。</p><div class="sa-table-wrap"><table class="sa-table sa-paper-table"><thead><tr><th>工號／姓名</th><th>本月申請狀態</th><th>編輯紀錄／版本</th><th>補登金額</th><th>備註</th><th>儲存</th><th>更新日期</th></tr></thead><tbody>${employees.map((e) => {
         const rows = saEmployeeRows(e.id), papers = rows.filter((r) => saPaper(r) && r.status === 'approved');
         const targetKey = `${saState.month}/${e.id}`, selected = saState.paperTargets[targetKey];
-        const row = selected === '' ? null : papers.find((r) => r.requestId === selected) || papers[0] || null;
+        const row = selected === '' ? null : (selected === undefined ? papers[0] : papers.find((r) => r.requestId === selected)) || null;
         const requestId = row?.requestId || '', key = saPaperKey(e.id, requestId), draft = saState.draft.paper?.[key] || {}, formId = `sa-paper-${encodeURIComponent(e.id)}`;
-        return `<tr><td>${saEsc(e.id)} ${saEsc(e.name)}<small>${saEsc(e.department || '—')}</small>${saEmployeeNote(e)}</td><td>${saPill(rows[0])}${rows.length > 1 ? `<small>當月共 ${rows.length} 筆紀錄</small>` : ''}</td><td>${papers.length ? `<select aria-label="${saEsc(e.id)} 編輯紀錄與版本" data-sa-paper-target data-sa-employee="${saEsc(e.id)}"><option value="" ${!row ? 'selected' : ''}>新增另一筆補登</option>${papers.map((r) => `<option value="${saEsc(r.requestId)}" ${r.requestId === requestId ? 'selected' : ''}>v${r.revision} · ${saMoney(r.approvedAmount)} · ${saEsc(r.requestId)}</option>`).join('')}</select>` : '<span class="sa-note">新增補登</span>'}</td><td><input aria-label="${saEsc(e.id)} 補登金額（元）" form="${saEsc(formId)}" name="requestedAmount" type="number" value="${saEsc(draft.requestedAmount ?? row?.requestedAmount ?? '')}" required min="1" max="${row?.rulesSnapshot?.maxAmount || saState.data.settings.maxAmount || 1000000000}" step="1" inputmode="numeric"></td><td><input aria-label="${saEsc(e.id)} 補登備註（選填）" form="${saEsc(formId)}" name="note" maxlength="500" value="${saEsc(draft.note ?? row?.note ?? '')}"></td><td><form id="${saEsc(formId)}" data-sa-form="paper" data-sa-employee="${saEsc(e.id)}" data-sa-id="${saEsc(requestId)}" data-sa-revision="${row?.revision || ''}" class="sa-paper-form"><button class="primary-btn" type="submit">${row ? '確認修改儲存' : '確認儲存'}</button></form></td><td class="sa-date-cell">${saEsc(saTime(row?.updatedAt))}</td></tr>`;
+        return `<tr><td>${saEsc(e.id)} ${saEsc(e.name)}<small>${saEsc(e.department || '—')}</small>${saEmployeeNote(e)}</td><td>${saPill(rows[0])}${rows.length > 1 ? `<small>當月共 ${rows.length} 筆紀錄</small>` : ''}</td><td>${papers.length ? `<select aria-label="${saEsc(e.id)} 編輯紀錄與版本" data-sa-paper-target data-sa-employee="${saEsc(e.id)}"><option value="" ${!row ? 'selected' : ''}>新增另一筆補登</option>${papers.map((r) => `<option value="${saEsc(r.requestId)}" ${r.requestId === requestId ? 'selected' : ''}>v${r.revision} · ${saMoney(r.approvedAmount)} · ${saEsc(r.requestId)}</option>`).join('')}</select>` : '<span class="sa-note">新增補登</span>'}</td><td><input aria-label="${saEsc(e.id)} 補登金額（元）" form="${saEsc(formId)}" name="requestedAmount" type="number" value="${saEsc(draft.requestedAmount ?? row?.requestedAmount ?? '')}" required min="1" max="${row?.rulesSnapshot?.maxAmount || saState.data.settings.maxAmount || 1000000000}" step="1" inputmode="numeric"></td><td><input aria-label="${saEsc(e.id)} 補登備註（選填）" form="${saEsc(formId)}" name="note" maxlength="500" value="${saEsc(draft.note ?? row?.note ?? '')}"></td><td><form id="${saEsc(formId)}" data-sa-form="paper" data-sa-employee="${saEsc(e.id)}" data-sa-id="${saEsc(requestId)}" data-sa-revision="${row?.revision || ''}" class="sa-paper-form"><button class="primary-btn" type="submit">${row ? '確認修改儲存' : '確認儲存'}</button></form>${row && saCan('review') ? saButton('cancel', '取消／作廢', `data-sa-id="${saEsc(requestId)}"`) : ''}</td><td class="sa-date-cell">${saEsc(saTime(row?.updatedAt))}</td></tr>`;
     }).join('') || '<tr><td colspan="7" class="sa-empty">沒有符合條件的人員。</td></tr>'}</tbody></table></div>`;
 }
 function saAdminSummary() {
@@ -303,6 +303,8 @@ document.addEventListener('submit', async (event) => {
         body = { requestId: form.dataset.saId, revision: Number(form.dataset.saRevision), reason: values.reason };
         if (operation === 'review') { body.decision = values.decision; if (values.decision === 'approved') body.approvedAmount = Number(values.approvedAmount); }
     }
+    const cancelledPaper = operation === 'cancel' ? saState.data.requests.find(row => row.requestId === body.requestId && saPaper(row) && row.status === 'approved') : null;
+    if (operation === 'cancel' && (saOwn() || !saCan('review') || !String(body.reason || '').trim())) return;
     saBusy(true);
     try {
         const result = await requestJson(`${saRootApi()}/${operation}`, { method: 'POST', auth: true, body });
@@ -313,7 +315,14 @@ document.addEventListener('submit', async (event) => {
             if (result.request?.requestId) saState.paperTargets[`${savedPaper.applicationMonth}/${savedPaper.employeeId}`] = result.request.requestId;
         } else if (operation === 'submit') { delete saState.draft.requestedAmount; delete saState.draft.note; saState.submitKey = ''; saState.month = saState.data.window.applicationMonth; }
         else if (operation === 'settings') { delete saState.draft.settings; delete saState.draft.settingsRevision; }
-        else delete saState.draft.action;
+        else {
+            delete saState.draft.action;
+            if (cancelledPaper) {
+                delete saState.draft.paper?.[cancelledPaper.applicationMonth + "/" + cancelledPaper.employeeId + "/" + cancelledPaper.requestId];
+                const targetKey = cancelledPaper.applicationMonth + "/" + cancelledPaper.employeeId;
+                if (saState.paperTargets[targetKey] === cancelledPaper.requestId || saState.paperTargets[targetKey] === undefined) saState.paperTargets[targetKey] = '';
+            }
+        }
         await saLoad();
     } catch (error) { if (identity === saState.identity) { saState.message = error.message || '作業失敗，請重新整理後再試。'; saState.error = true; } }
     finally { if (identity === saState.identity) { saBusy(false); saPaint(); } }
