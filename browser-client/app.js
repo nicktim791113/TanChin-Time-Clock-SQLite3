@@ -11273,6 +11273,7 @@ function setPaperOvertimeRestState(form, request = null) {
     if (confirm) { confirm.disabled = !legacy; confirm.required = legacy; confirm.checked = false; }
 }
 function syncPaperOvertimeNet(form, target) {
+    applyOvertimeDateDefaults(form, target);
     const rest = form.elements.namedItem('breakMinutes'), total = form.elements.namedItem('durationHours');
     if (!rest || !total) return null;
     const correction = Boolean(form.dataset.correctionRequestId);
@@ -11346,6 +11347,7 @@ function renderAdminPaperOvertimeForm(datasets = {}) {
     const employees = datasets.employees || [];
     const departments = datasets.departments || [];
     const today = formatDateInputValue(new Date());
+    const times = overtimeDefaultTimes(today) || { startTime: '17:30', endTime: '19:30' };
     return `
         <article class="sub-panel">
             <div class="list-toolbar">
@@ -11366,14 +11368,14 @@ function renderAdminPaperOvertimeForm(datasets = {}) {
                         <span>結束日期</span>
                         <input name="endDate" type="date" value="${today}" required>
                     </label>
-                    <label class="field paper-span-3">
-                        <span>開始時間</span>
-                        <input name="startTime" type="time" value="17:30" required>
-                    </label>
-                    <label class="field paper-span-3">
-                        <span>結束時間</span>
-                        <input name="endTime" type="time" value="19:30" required>
-                    </label>
+                    <div class="field paper-span-3">
+                        <span class="ot-time-label">開始時間${overtimeTimeShortcuts("startTime")}</span>
+                        <input name="startTime" type="time" aria-label="開始時間" value="${times.startTime}" required>
+                    </div>
+                    <div class="field paper-span-3">
+                        <span class="ot-time-label">結束時間${overtimeTimeShortcuts("endTime")}</span>
+                        <input name="endTime" type="time" aria-label="結束時間" value="${times.endTime}" required>
+                    </div>
                     <label class="field paper-span-4">
                         <span>休息時間（分鐘）</span>
                         <input name="breakMinutes" type="number" min="0" step="1" value="0" required>

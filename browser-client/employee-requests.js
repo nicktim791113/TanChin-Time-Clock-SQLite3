@@ -47,7 +47,9 @@ function erOvertimeNetHours(draft, strict = false) {
 }
 function erNewDraft(kind) {
     if (kind === 'leave') return { leaveTypeId: '', reason: '', rows: [], commonStart: '08:20', commonEnd: '17:00', commonBreakMinutes: '40', commonBreakManual: false, commonHours: '8', commonManual: false, confirming: false, error: '' };
-    return { startDate: erState(kind).date, startTime: '17:30', endDate: erState(kind).date, endTime: '19:30', durationHours: '2', breakMinutes: '0', reason: '', confirming: false, error: '' };
+    const draft = { startDate: erState(kind).date, ...overtimeDefaultTimes(erState(kind).date), endDate: erState(kind).date, durationHours: '', breakMinutes: '0', reason: '', confirming: false, error: '' };
+    erAutoHours(kind, draft);
+    return draft;
 }
 function erNewRow(draft, date) { return { date, startTime: draft.commonStart, endTime: draft.commonEnd, breakMinutes: draft.commonBreakMinutes, breakManual: draft.commonBreakManual, hours: draft.commonHours, manual: draft.commonManual }; }
 function erAutoLeaveRow(row) {
@@ -78,7 +80,8 @@ function erSelect(kind, field, label, options, selected = '', filter = false) {
     return `<label class="er-field"><span>${label}</span><select ${filter ? 'data-er-filter' : 'data-er-field'}="${field}" data-kind="${kind}" data-er-focus="${field}">${options.map(([value, text]) => `<option value="${erEscape(value)}" ${value === selected ? 'selected' : ''}>${erEscape(text)}</option>`).join('')}</select></label>`;
 }
 function erInput(kind, name, label, value, type = 'text', attributes = '', rowIndex = null) {
-    return `<label class="er-field"><span>${label}</span><input type="${type}" ${rowIndex === null ? 'data-er-field' : 'data-er-row-field'}="${name}" ${rowIndex === null ? '' : `data-row="${rowIndex}"`} data-kind="${kind}" data-er-focus="${rowIndex === null ? name : `row-${rowIndex}-${name}`}" value="${erEscape(value)}" ${attributes}></label>`;
+    const tag = kind === 'overtime' && ['startTime', 'endTime'].includes(name) ? 'div' : 'label';
+    return `<${tag} class="er-field"><span class="${kind === 'overtime' && ['startTime', 'endTime'].includes(name) ? 'ot-time-label' : ''}">${label}${kind === 'overtime' && ['startTime', 'endTime'].includes(name) ? overtimeTimeShortcuts(name) : ''}</span><input type="${type}" ${kind === 'overtime' && ['startTime', 'endTime'].includes(name) ? `aria-label="${erEscape(label)}"` : ''} ${rowIndex === null ? 'data-er-field' : 'data-er-row-field'}="${name}" ${rowIndex === null ? '' : `data-row="${rowIndex}"`} data-kind="${kind}" data-er-focus="${rowIndex === null ? name : `row-${rowIndex}-${name}`}" value="${erEscape(value)}" ${attributes}></${tag}>`;
 }
 function erEventTime(event, date) {
     const segments = (event.segments || []).filter((segment) => segment.date === date);
@@ -301,6 +304,14 @@ function erUpdateDraftInput(target) {
         const key = target.dataset.erField, allowed = kind === 'leave' ? ['leaveTypeId', 'commonStart', 'commonEnd', 'commonBreakMinutes', 'commonHours', 'reason'] : ['startDate', 'startTime', 'endDate', 'endTime', 'breakMinutes', 'reason'];
         if (!allowed.includes(key)) return;
         draft[key] = target.value;
+        if (kind === 'overtime' && key === 'startDate') {
+            const times = overtimeDefaultTimes(draft.startDate);
+            if (times) for (const [name, value] of Object.entries(times)) {
+                draft[name] = value;
+                const input = document.getElementById(`er-${kind}`)?.querySelector(`[data-er-field="${name}"]`);
+                if (input) input.value = value;
+            }
+        }
 
         if (kind === 'overtime' && key === 'breakMinutes') draft.breakManual = true;
         if (key === 'commonHours') draft.commonManual = true;
@@ -321,7 +332,7 @@ function erOpenDraft(kind, date = '') {
     const current = erState(kind); current.draft ||= erNewDraft(kind); current.mode = 'edit'; current.requestId = ''; current.request = null; current.confirmation = null; current.view = 'calendar'; current.error = ''; current.draft.confirming = false;
     if (date && erDateValid(date)) {
         if (kind === 'leave' && !current.draft.rows.some((row) => row.date === date)) current.draft.rows.push(erNewRow(current.draft, date));
-        if (kind === 'overtime') { current.draft.startDate = date; current.draft.endDate = date; erAutoHours(kind, current.draft); }
+        if (kind === 'overtime') { current.draft.startDate = date; current.draft.endDate = date; Object.assign(current.draft, overtimeDefaultTimes(date)); erAutoHours(kind, current.draft); }
         current.selecting = false; current.mobileOpen = true;
     } else { current.selecting = true; current.mobileOpen = false; }
     erPaint(kind);
@@ -408,7 +419,7 @@ async function erHandleAction(button) {
         current.date = button.dataset.date;
         if (current.selecting && draft) {
             if (kind === 'leave') { if (draft.rows.some((row) => row.date === current.date)) draft.rows = draft.rows.filter((row) => row.date !== current.date); else if (draft.rows.length < 740) draft.rows.push(erNewRow(draft, current.date)); else draft.error = '一次最多 740 段請假。'; }
-            else { draft.startDate = current.date; draft.endDate = current.date; erAutoHours(kind, draft); }
+            else { draft.startDate = current.date; draft.endDate = current.date; Object.assign(draft, overtimeDefaultTimes(current.date)); erAutoHours(kind, draft); }
             draft.confirming = false; erPaint(kind); return;
         }
         current.mode = 'browse'; current.requestId = ''; current.request = null; current.mobileOpen = false; current.page = 1; await erLoad(kind); return;

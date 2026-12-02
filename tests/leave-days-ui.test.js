@@ -146,11 +146,12 @@ test('paper batch defaults follow entered time, preserve manual rest and reset c
 test('paper forms open with company leave and overtime defaults', () => {
     const source = fs.readFileSync(path.join(__dirname, '../browser-client/app.js'), 'utf8');
     const context = vm.createContext({ formatDateInputValue: () => '2026-10-23', renderAdminPaperEmployeePicker: () => '', renderLeaveTypeOptions: () => '', renderLeaveDaysEditor: () => '' });
+    vm.runInContext(fs.readFileSync(path.join(__dirname, '../browser-client/overtime-defaults.js'), 'utf8'), context);
     for (const [name, start, end] of [['renderAdminPaperLeaveForm', '08:20', '17:00'], ['renderAdminPaperOvertimeForm', '17:30', '19:30']]) {
         const first = source.indexOf(`function ${name}(`), last = source.indexOf('\nfunction ', first + 10);
         vm.runInContext(source.slice(first, last), context);
         const html = vm.runInContext(`${name}({})`, context);
-        assert.match(html, new RegExp(`name="startTime" type="time" value="${start}"`));
-        assert.match(html, new RegExp(`name="endTime" type="time" value="${end}"`));
+        assert.match(html, new RegExp(`name="startTime" type="time"[^>]* value="${start}"`));
+        assert.match(html, new RegExp(`name="endTime" type="time"[^>]* value="${end}"`));
     }
 });

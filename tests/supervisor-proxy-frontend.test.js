@@ -154,7 +154,7 @@ test('supervisor leave entry packs eight fields and overtime six, with compact o
     assert.match(html,/同日不同時段/); assert.match(html,/不同班表請分開申請/);
     run("supervisorState.kind='overtime'");
     const overtime = run('spRequestForm()');
-    const overtimeEntry = overtime.slice(overtime.indexOf('class="sp-entry-grid'), overtime.indexOf('</div>', overtime.indexOf('class="sp-entry-grid')));
+    const overtimeEntry = overtime.slice(overtime.indexOf('class="sp-entry-grid'), overtime.indexOf('<div class="inline-actions">', overtime.indexOf('class="sp-entry-grid')));
     assert.equal((overtimeEntry.match(/class="field"/g)||[]).length,6);
     assert.match(overtime,/sp-entry-overtime/);
     const shared = run('renderLeaveDaysEditor({batch:true})');

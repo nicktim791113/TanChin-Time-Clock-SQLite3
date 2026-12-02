@@ -21,6 +21,7 @@ function setup() {
     vm.runInContext(section('const originalHandleDashboardClickWithPaperEmployeePicker', 'function renderAdminPaperLeaveForm('), context);
     vm.runInContext(section('function renderBrowserPunchPermissions(', 'function renderAdminSecuritySection('), context);
     vm.runInContext(fs.readFileSync(path.join(__dirname, '../browser-client/leave-days.js'), 'utf8'), context);
+    vm.runInContext(fs.readFileSync(path.join(__dirname, '../browser-client/overtime-defaults.js'), 'utf8'), context);
     vm.runInContext(supervisor, context);
     vm.runInContext("supervisorState.managementView = 'assignments'", context);
     return context;

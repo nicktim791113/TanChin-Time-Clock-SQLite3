@@ -28,8 +28,9 @@ function spButton(action, label, extra = '', disabled = false) {
     return `<button type="button" class="outline-btn" data-action="sp-${action}" ${extra} ${disabled || supervisorState.busy ? 'disabled' : ''}>${label}</button>`;
 }
 function spOptions(employees, selected) { return employees.map((e) => `<option value="${spEscape(e.id)}" ${e.id === selected ? 'selected' : ''}>${spEscape(e.id)} ${spEscape(e.name)}${e.department ? ` · ${spEscape(e.department)}` : ''}</option>`).join(''); }
-function spField(label, name, type, value = '', extra = '') {
-    return `<label class="field"><span>${label}</span><input name="${name}" type="${type}" value="${spEscape(value)}" ${extra} required></label>`;
+function spField(label, name, type, value = '', extra = '', shortcuts = false) {
+    const tag = shortcuts ? 'div' : 'label';
+    return `<${tag} class="field"><span class="${shortcuts ? 'ot-time-label' : ''}">${label}${shortcuts ? overtimeTimeShortcuts(name) : ''}</span><input name="${name}" type="${type}"${shortcuts ? ` aria-label="${spEscape(label)}"` : ''} value="${spEscape(value)}" ${extra} required></${tag}>`;
 }
 function spCanAssignments() { return state.dashboard?.role === 'system_admin' || hasCurrentAdminPermission('admin.supervisors.manage'); }
 function spCanRoutes() { return state.dashboard?.role === 'system_admin' || hasCurrentAdminPermission('admin.leave.settings'); }
@@ -129,10 +130,11 @@ function spCategoryTitle(text) {
 }
 function spRequestForm() {
     const kind = supervisorState.kind, leave = kind === 'leave', date = supervisorState.date;
+    const times = overtimeDefaultTimes(date) || { startTime: '17:30', endTime: '19:30' };
     return `<form data-sp-form="${kind}" class="sp-form">
         <h4>${spCategoryTitle(`代申請${spCategoryLabel(kind)}`)}</h4>${spTargets()}
-        <div class="sp-entry-grid ${leave ? 'sp-entry-leave' : 'sp-entry-overtime'}">${spField('開始日期', 'startDate', 'date', date)}${spField(leave ? '每日開始時間' : '開始時間', 'startTime', 'time', leave ? '08:20' : '17:30')}
-        ${spField('結束日期', 'endDate', 'date', date)}${spField(leave ? '每日結束時間' : '結束時間', 'endTime', 'time', leave ? '17:00' : '19:30')}
+        <div class="sp-entry-grid ${leave ? 'sp-entry-leave' : 'sp-entry-overtime'}">${spField('開始日期', 'startDate', 'date', date)}${spField(leave ? '每日開始時間' : '開始時間', 'startTime', 'time', leave ? '08:20' : times.startTime, '', !leave)}
+        ${spField('結束日期', 'endDate', 'date', date)}${spField(leave ? '每日結束時間' : '結束時間', 'endTime', 'time', leave ? '17:00' : times.endTime, '', !leave)}
         ${leave ? `<label class="field"><span>假別</span><select name="leaveTypeId" required><option value="">請選擇假別</option>${supervisorState.data.leaveTypes.map((t) => `<option value="${spEscape(t.id)}">${spEscape(t.name)}</option>`).join('')}</select></label>` : ''}
          ${!leave ? spField('休息（分鐘）', 'breakMinutes', 'number', '0', 'min="0" step="1"') : ''}${spField(leave ? '每人整筆時數' : '扣除休息後時數', 'durationHours', 'number', leave ? '' : '2', 'readonly placeholder="由時段自動計算" min="0.01" step="0.01"')}
         ${leave ? renderLeaveDaysAddTools({ autoHours: true, categoryKeywords: true, supervisorLayout: true }) : ''}</div>
@@ -218,6 +220,7 @@ function spPaint() {
         root.outerHTML = spManagement() ? renderSupervisorAssignments() : renderSupervisorWorkspace();
         setupPaperEmployeePickerSizes();
         setupLeaveDaysEditors();
+        spSyncOvertime(spRoot()?.querySelector('[data-sp-form="overtime"]'));
         if (typeof syncEmployeeReasons === "function") syncEmployeeReasons(spRoot()?.querySelector("[data-sp-form]"));
         spLoadLeaveMeals(spRoot()?.querySelector('[data-sp-form="leave"]')).catch(() => {});
     }
@@ -292,6 +295,7 @@ renderSystemAdminDashboard = function renderSystemAdminWithSupervisor(dashboard)
 const spPreviousPostRender = postRenderSetup;
 postRenderSetup = function postRenderWithSupervisor() {
     spPreviousPostRender();
+    spSyncOvertime(spRoot()?.querySelector('[data-sp-form="overtime"]'));
     if (typeof syncEmployeeReasons === "function") syncEmployeeReasons(spRoot()?.querySelector("[data-sp-form]"));
     if (spRoot() && !supervisorState.loading && !supervisorState.error && (spManagement() ? spCanAssignments() ? !supervisorState.assignments : !supervisorState.routes : !supervisorState.data && spCanView())) spLoad();
     spLoadLeaveMeals(spRoot()?.querySelector('[data-sp-form="leave"]')).catch(() => {});
@@ -551,6 +555,7 @@ function spSyncOvertime(form, target) {
     if (form?.dataset?.spForm !== 'overtime') return;
     const f = form.elements;
     if (!f?.startDate || !f.startTime || !f.endDate || !f.endTime || !f.durationHours || !f.breakMinutes) return;
+    applyOvertimeDateDefaults(form, target);
     if (target === f.breakMinutes) form.dataset.overtimeBreakManual = 'true';
     if (form.dataset.overtimeBreakManual !== 'true') {
         f.breakMinutes.value = String(overtimeDefaultBreakMinutes(f.startDate.value, f.startTime.value, f.endDate.value, f.endTime.value));

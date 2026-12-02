@@ -38,6 +38,32 @@ function input(ui, expression, field, value, row = null) {
     ui.run('erUpdateDraftInput(target)');
 }
 
+test('personal Saturday defaults and shortcuts recalculate net while explicit drafts and manual rest survive', () => {
+    const ui = loadUi();
+    ui.run("erState('overtime').date='2026-12-05'; erState('overtime').draft=erNewDraft('overtime')");
+    const draft = ui.run("erState('overtime').draft");
+    assert.deepEqual([draft.startTime,draft.endTime,draft.breakMinutes,draft.durationHours],['08:20','17:00','40','8']);
+    const html = ui.run("erEditor('overtime')");
+    for (const time of ['08:20','17:30','17:00','19:30','21:30']) {
+        assert.match(html,new RegExp('type="button"[^>]*data-ot-time-field="(?:startTime|endTime)"[^>]*data-ot-time-value="' + time + '"'));
+    }
+    input(ui,'overtime','startTime','23:30');
+    input(ui,'overtime','endDate','2026-12-06');
+    input(ui,'overtime','endTime','01:30');
+    assert.equal(draft.durationHours,'2');
+    ui.run('renderDashboard(state.dashboard)');
+    assert.deepEqual([draft.startTime,draft.endTime,draft.endDate],['23:30','01:30','2026-12-06']);
+    input(ui,'overtime','startDate','2026-12-06');
+    assert.deepEqual([draft.startTime,draft.endTime,draft.breakMinutes,draft.durationHours],['17:30','19:30','0','2']);
+    input(ui,'overtime','endDate','2026-12-05');
+    input(ui,'overtime','startDate','2026-12-05');
+    assert.equal(draft.breakMinutes,'40');
+    input(ui,'overtime','breakMinutes','0');
+    input(ui,'overtime','startTime','08:20');
+    assert.equal(draft.breakMinutes,'0');
+    assert.equal(draft.durationHours,'8.66');
+});
+
 test('both personal forms reject fewer than five non-whitespace Unicode characters and preserve the draft', () => {
     const ui = loadUi();
     ui.run("erState('leave').draft=erNewDraft('leave'); erState('leave').draft.leaveTypeId='annual'; erState('leave').draft.rows=[erNewRow(erState('leave').draft,'2026-10-26')]; erState('overtime').draft=erNewDraft('overtime')");
@@ -64,6 +90,8 @@ test('personal overtime previews weekend lunch, preserves manual zero, and resto
     input(ui, 'overtime', 'breakMinutes', '0');
     input(ui, 'overtime', 'endDate', '2026-11-08');
     input(ui, 'overtime', 'startDate', '2026-11-08');
+    input(ui, 'overtime', 'startTime', '08:20');
+    input(ui, 'overtime', 'endTime', '17:00');
     assert.equal(draft.breakMinutes, '0');
     assert.equal(draft.durationHours, '8.66');
     assert.equal(ui.run("erBuildPayload('overtime',erState('overtime').draft).breakSource"), 'manual');

@@ -183,7 +183,7 @@ test('paper overtime create/correct authoritatively calculate rest and preserve 
 test('paper overtime UI computes read-only net hours while legacy null rest retains recorded hours until explicit entry', () => {
     const source = fs.readFileSync(path.join(__dirname, '../browser-client/app.js'), 'utf8');
     const start = source.indexOf('function calculatePaperOvertimeNet('), end = source.indexOf('const previousPostRenderPaperOvertimeNet', start);
-    const context = vm.createContext({ Date, Number, Object, Error });
+    const context = vm.createContext({ Date, Number, Object, Error, document: { addEventListener() {} } });
     vm.runInContext(fs.readFileSync(path.join(__dirname, '../browser-client/overtime-defaults.js'), 'utf8'), context);
     vm.runInContext(source.slice(start, end), context);
     context.values = { startDate: '2035-02-02', endDate: '2035-02-03', startTime: '23:30', endTime: '01:31', breakMinutes: '31' };
@@ -246,6 +246,7 @@ test('paper submit records the rest source on creation only', async () => {
     const form = { dataset: {}, elements: { namedItem: name => fields[name] },
         querySelector: () => null, getAttribute: () => 'admin-paper-overtime-form' };
     const context = vm.createContext({
+        document: { addEventListener() {} },
         event: { target: { closest: () => form }, preventDefault() {} },
         form, HTMLFormElement: class {},
         FormData: class extends Map {
