@@ -7,7 +7,7 @@ function overtimeDefaultTimes(date) {
 }
 
 function overtimeTimeShortcuts(field) {
-    const values = field === 'startTime' ? ['08:20', '17:30'] : field === 'endTime' ? ['17:00', '19:30', '21:30'] : [];
+    const values = field === 'startTime' ? ['08:20', '17:30'] : field === 'endTime' ? ['17:00', '19:30', '22:30'] : [];
     return `<span class="ot-time-shortcuts" role="group" aria-label="${field === 'startTime' ? '開始' : '結束'}時間快捷選擇">${values.map(value => `<button type="button" aria-label="${field === 'startTime' ? '開始' : '結束'}時間設為 ${value}" data-ot-time-field="${field}" data-ot-time-value="${value}">${value}</button>`).join('')}</span>`;
 }
 
@@ -24,7 +24,7 @@ if (typeof document !== 'undefined') document.addEventListener('click', event =>
     if (!button || button.disabled) return;
     const form = button.closest('form');
     const field = button.dataset.otTimeField, value = button.dataset.otTimeValue;
-    if (!form || !['startTime', 'endTime'].includes(field) || !['08:20', '17:30', '17:00', '19:30', '21:30'].includes(value)) return;
+    if (!form || !['startTime', 'endTime'].includes(field) || !['08:20', '17:30', '17:00', '19:30', '22:30'].includes(value)) return;
     const input = form.elements.namedItem(field) || form.querySelector(`[data-er-field="${field}"]`);
     if (!input || input.disabled || input.readOnly) return;
     event.preventDefault();

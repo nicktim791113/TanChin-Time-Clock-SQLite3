@@ -55,10 +55,10 @@ test('proxy and paper date events share Saturday net defaults, retain manual zer
         assert.deepEqual([f.fields.startTime.value,f.fields.endTime.value,f.fields.breakMinutes.value,f.fields.durationHours.value],
             ['08:20','17:00','40','8'],kind);
         f.fields.endTime.dispatchEvent=() => sync('endTime');
-        const pill={dataset:{otTimeField:'endTime',otTimeValue:'21:30'},closest:() => f.form};
+        const pill={dataset:{otTimeField:'endTime',otTimeValue:'22:30'},closest:() => f.form};
         f.listeners.click({target:{closest:() => pill},preventDefault() {}});
         assert.deepEqual([f.fields.endTime.value,f.fields.breakMinutes.value,f.fields.durationHours.value],
-            ['21:30','40','12.5'],kind + ' shortcut recalculates net');
+            ['22:30','40','13.5'],kind + ' shortcut recalculates net');
         f.fields.endTime.value='17:00'; sync('endTime');
         f.fields.breakMinutes.value='0'; sync('breakMinutes');
         assert.equal(f.fields.durationHours.value,'8.66',kind);
@@ -70,6 +70,9 @@ test('proxy and paper date events share Saturday net defaults, retain manual zer
         assert.equal(f.fields.startTime.value,'23:30',kind + ' render preserves draft');
         f.fields.startDate.value='2026-12-06'; sync('startDate');
         assert.deepEqual([f.fields.startTime.value,f.fields.endTime.value],['17:30','19:30'],kind);
+        f.listeners.click({target:{closest:() => pill},preventDefault() {}});
+        assert.deepEqual([f.fields.endTime.value,f.fields.breakMinutes.value,f.fields.durationHours.value],
+            ['22:30','0','5'],kind + ' evening shortcut calculates five hours');
         if (kind === 'paper') {
             f.form.dataset.correctionRequestId='historical';
             f.fields.startTime.value='10:00'; f.fields.endTime.value='12:00'; f.fields.breakMinutes.value='30';
@@ -101,14 +104,15 @@ test('shortcut buttons dispatch normal field events without submitting and respe
     const html=f.run("overtimeTimeShortcuts('startTime') + overtimeTimeShortcuts('endTime')");
     assert.equal((html.match(/type="button"/g)||[]).length,5);
     assert.doesNotMatch(html,/type="submit"/);
+    assert.doesNotMatch(html,/21:30/);
     let prevented=0;
-    const button={dataset:{otTimeField:'endTime',otTimeValue:'21:30'},closest:() => f.form};
+    const button={dataset:{otTimeField:'endTime',otTimeValue:'22:30'},closest:() => f.form};
     f.listeners.click({target:{closest:() => button},preventDefault:() => { prevented++; }});
-    assert.equal(f.fields.endTime.value,'21:30');
+    assert.equal(f.fields.endTime.value,'22:30');
     assert.deepEqual(f.events.map(event=>event.type),['input','change']);
     assert.ok(f.events.every(event=>event.bubbles));
     assert.equal(prevented,1);
     f.fields.endTime.readOnly=true; button.dataset.otTimeValue='17:00';
     f.listeners.click({target:{closest:() => button},preventDefault() {}});
-    assert.equal(f.fields.endTime.value,'21:30');
+    assert.equal(f.fields.endTime.value,'22:30');
 });

@@ -1,6 +1,7 @@
 'use strict';
 
 const XLSX = require('xlsx');
+const { addSalaryAdvanceOverview } = require('./salary-advance-workbook');
 const SALARY_ADVANCE_PERMISSIONS = Object.freeze({ view: 'admin.salary_advances.view', review: 'admin.salary_advances.review', paper: 'admin.salary_advances.paper', settings: 'admin.salary_advances.settings', export: 'admin.salary_advances.export' });
 const fail = (message, statusCode = 400) => { throw Object.assign(new Error(message), { statusCode }); };
 const statusLabels = { pending_admin: '待複核', approved: '已複核（未表示發放）', rejected: '已退回', withdrawn: '已取消（員工撤回）', cancelled: '已取消（管理部取消）' };
@@ -8,8 +9,9 @@ function requestBody(request) {
     if (!request.body || typeof request.body !== 'object' || Array.isArray(request.body)) fail('請提供有效的申請資料。');
     return request.body;
 }
-function createSalaryAdvanceWorkbook(rows, applicationMonth) {
+function createSalaryAdvanceWorkbook(rows, applicationMonth, roster = []) {
     const book = XLSX.utils.book_new();
+    const overview = addSalaryAdvanceOverview(book,rows,applicationMonth,roster);
     const headers = ['申請單號', '登記月份', '扣回月份（待確認時留白）', '工號', '姓名', '部門', '狀態', '申請金額（TWD）', '核准金額（TWD）', '送出時間', '審核時間', '審核人', '申請備註', '審核說明', '撤回／取消原因', '修訂版號', '登記來源'];
     const details = rows.map((r) => [r.requestId, r.applicationMonth, r.deductionMonth || '', r.employeeId, r.employeeName, r.department,
         r.status === 'approved' && r.entryMode === 'admin_paper_approved' ? '補登記（未表示發放）' : statusLabels[r.status] || r.status, r.requestedAmount, r.approvedAmount ?? '', r.submittedAt, r.reviewedAt || '', r.reviewerId || '', r.note, r.reviewNote,
@@ -24,7 +26,9 @@ function createSalaryAdvanceWorkbook(rows, applicationMonth) {
         ['核准金額', rows.filter((r) => r.status === 'approved').reduce((sum, r) => sum + r.approvedAmount, 0)],
         ...Object.entries(statusLabels).map(([status, label]) => [label, rows.filter((r) => r.status === status).length])];
     XLSX.utils.book_append_sheet(book, XLSX.utils.aoa_to_sheet(summary), '總表');
-    return XLSX.write(book, { type: 'buffer', bookType: 'xlsx' });
+    if (overview) book.Workbook = { Names:[{ Name:'_xlnm.Print_Area', Sheet:0, Ref:"'借支總覽清單'!$A$1:$R$"+overview.totalRow }] };
+    const buffer = XLSX.write(book, { type: 'buffer', bookType: 'xlsx' });
+    return overview ? require('./salary-advance-workbook-style').styleSalaryAdvanceOverview(buffer,overview) : buffer;
 }
 
 function attachSalaryAdvanceRoutes(server, { db, requireSession, hasPermission, auditEntry, notify = () => {}, validateBoundDevice, requireExternalApiAccess }) {
@@ -94,7 +98,7 @@ function attachSalaryAdvanceRoutes(server, { db, requireSession, hasPermission, 
     }));
     server.get(`${root}/export`, requireSession, permit('export'), handle((req, res) => {
         const rows = store().list(filters(req));
-        const buffer = createSalaryAdvanceWorkbook(rows, req.query.applicationMonth);
+        const buffer = createSalaryAdvanceWorkbook(rows, req.query.applicationMonth, store().roster());
         const filename = `salary-advances-${req.query.applicationMonth || 'all'}.xlsx`;
         db.addAuditLog(auditEntry(req, { action: 'salary_advance_exported', target_type: 'salary_advance', target_id: req.query.applicationMonth || 'all', summary: `匯出 ${rows.length} 筆借支申請明細及總表。` }));
         res.set('Content-Disposition', `attachment; filename="${filename}"`).type('application/vnd.openxmlformats-officedocument.spreadsheetml.sheet').send(buffer);

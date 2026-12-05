@@ -44,7 +44,7 @@ test('personal Saturday defaults and shortcuts recalculate net while explicit dr
     const draft = ui.run("erState('overtime').draft");
     assert.deepEqual([draft.startTime,draft.endTime,draft.breakMinutes,draft.durationHours],['08:20','17:00','40','8']);
     const html = ui.run("erEditor('overtime')");
-    for (const time of ['08:20','17:30','17:00','19:30','21:30']) {
+    for (const time of ['08:20','17:30','17:00','19:30','22:30']) {
         assert.match(html,new RegExp('type="button"[^>]*data-ot-time-field="(?:startTime|endTime)"[^>]*data-ot-time-value="' + time + '"'));
     }
     input(ui,'overtime','startTime','23:30');
@@ -55,6 +55,8 @@ test('personal Saturday defaults and shortcuts recalculate net while explicit dr
     assert.deepEqual([draft.startTime,draft.endTime,draft.endDate],['23:30','01:30','2026-12-06']);
     input(ui,'overtime','startDate','2026-12-06');
     assert.deepEqual([draft.startTime,draft.endTime,draft.breakMinutes,draft.durationHours],['17:30','19:30','0','2']);
+    input(ui,'overtime','endTime','22:30');
+    assert.equal(draft.durationHours,'5');
     input(ui,'overtime','endDate','2026-12-05');
     input(ui,'overtime','startDate','2026-12-05');
     assert.equal(draft.breakMinutes,'40');
@@ -175,7 +177,7 @@ test('automatic hours never exceed minute intervals and manual adjustments survi
 
 test('employee defaults separate lunch break from net leave hours and retain overtime two-hour duration', () => {
     const ui = loadUi();
-    ui.run("erState('leave').draft=erNewDraft('leave'); erState('leave').draft.leaveTypeId='annual'; erState('leave').draft.reason='Test leave reason'; erState('leave').draft.rows=[erNewRow(erState('leave').draft,'2026-10-26')]; erState('overtime').draft=erNewDraft('overtime')");
+    ui.run("erState('leave').draft=erNewDraft('leave'); erState('leave').draft.leaveTypeId='annual'; erState('leave').draft.reason='Test leave reason'; erState('leave').draft.rows=[erNewRow(erState('leave').draft,'2026-10-26')]; erState('overtime').date='2026-12-07'; erState('overtime').draft=erNewDraft('overtime')");
     const leave = ui.run("erState('leave').draft"), overtime = ui.run("erState('overtime').draft");
     assert.equal(leave.rows[0].startTime, '08:20'); assert.equal(leave.rows[0].endTime, '17:00');
     assert.equal(leave.rows[0].breakMinutes, '40'); assert.equal(leave.rows[0].hours, '8');
@@ -437,7 +439,7 @@ test('leaving withdrawal confirmation for a new or existing draft does not leave
     }
 });
 test('overtime rest is explicit, integral, bounded and net hours cannot be manually overridden', () => {
-    const ui=loadUi(); ui.run("erState('overtime').draft=erNewDraft('overtime'); erState('overtime').draft.reason='Valid reason'");
+    const ui=loadUi(); ui.run("erState('overtime').date='2026-12-07'; erState('overtime').draft=erNewDraft('overtime'); erState('overtime').draft.reason='Valid reason'");
     assert.equal(ui.run("erState('overtime').draft.breakMinutes"),'0');
     input(ui,'overtime','breakMinutes','30');
     assert.equal(ui.run("erState('overtime').draft.durationHours"),'1.5');

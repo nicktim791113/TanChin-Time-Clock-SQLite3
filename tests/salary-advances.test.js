@@ -106,7 +106,7 @@ test('salary advance revision feed handles bounded pages, future changes, leadin
         for (const entry of filtered.data) { assert.equal(entry.note, undefined); assert.equal(entry.employeeName, undefined); assert.equal(entry.rulesSnapshot, undefined); }
         assert.equal(f.store.employeeState('088').requests[0].requestId, two.requestId);
         const excel = XLSX.read(createSalaryAdvanceWorkbook(f.store.list(), '2026-10'), { type: 'buffer' });
-        assert.deepEqual(excel.SheetNames, ['借支申請明細', '總表']);
+        assert.deepEqual(excel.SheetNames, ['借支總覽清單', '借支申請明細', '總表']);
         const sheet = excel.Sheets['借支申請明細'];
         const employeeRow = [2, 3].find((index) => sheet[`D${index}`]?.v === '085');
         assert.ok(employeeRow); assert.equal(sheet[`D${employeeRow}`].t, 's'); assert.equal(sheet[`E${employeeRow}`].v, '=FORMULA()'); assert.equal(sheet[`E${employeeRow}`].f, undefined);
@@ -329,5 +329,16 @@ test('paper routes require separate permission, expose a minimal admin roster an
     const excel = await f.request(`${root}/export`, 'export');
     assert.equal(excel.workbook.Sheets['借支申請明細'].G2.v, '補登記（未表示發放）');
     assert.equal(excel.workbook.Sheets['借支申請明細'].Q2.v, '紙本核准補登');
+    const monthly = await f.request(`${root}/export?applicationMonth=2026-10`, 'export');
+    assert.equal(monthly.status, 200);
+    assert.deepEqual(monthly.workbook.SheetNames, ['借支總覽清單', '借支申請明細', '總表']);
+    const overview = monthly.workbook.Sheets['借支總覽清單'];
+    assert.equal(overview.A1.v, '2026年10月借支總覽清單');
+    const rosterRows = XLSX.utils.sheet_to_json(overview, { header:1, raw:true });
+    assert.ok(rosterRows.some(row => row[0] === '085' && row[2] === 7500));
+    assert.ok(rosterRows.some(row => row[0] === '088' && row[2] === undefined));
+    const noRegistrations = await f.request(`${root}/export?applicationMonth=2026-11`, 'export');
+    assert.equal(noRegistrations.workbook.Sheets['借支總覽清單'].O21.v, '');
+    assert.equal((await f.request(`${root}/export?applicationMonth=2026-11`, 'view')).status, 403);
     assert.equal(f.notices(), 2);
 });
