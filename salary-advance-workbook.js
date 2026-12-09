@@ -1,6 +1,7 @@
 'use strict';
 
 const XLSX = require('xlsx');
+const layout = require('./salary-advance-overview-layout.json');
 
 function addSalaryAdvanceOverview(book, rows, applicationMonth, roster = []) {
     if (!applicationMonth) return null;
@@ -51,6 +52,7 @@ function addSalaryAdvanceOverview(book, rows, applicationMonth, roster = []) {
     sheet['!cols'] = Array.from({length:18},(_,index)=>({ width:index % 3 === 0 ? 4.42578125 :
         index % 3 === 2 ? 11.7109375 : index === 10 ? 9.42578125 : 8 }));
     sheet['!ref'] = 'A1:R'+totalRow;
+    sheet['!margins'] = { ...layout.pageMargins };
     XLSX.utils.book_append_sheet(book,sheet,'借支總覽清單');
     return {rowCount,subtotalRow,totalRow};
 }

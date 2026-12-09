@@ -70,9 +70,6 @@ function styleSalaryAdvanceOverview(buffer, overview) {
     sheet = sheet.replace(sheetData[0],()=>'<sheetData>'+rows.join('')+'</sheetData>');
     const columns = '<cols>'+layout.columnWidths.map((width,index)=>'<col min="'+(index+1)+'" max="'+(index+1)+'" width="'+width+'" customWidth="1"/>').join('')+'</cols>';
     sheet = /<cols>/.test(sheet) ? sheet.replace(/<cols>[\s\S]*?<\/cols>/,()=>columns) : sheet.replace('<sheetData>',()=>columns+'<sheetData>');
-    const margins = '<pageMargins '+Object.entries(layout.pageMargins).map(([key,value])=>key+'="'+value+'"').join(' ')+'/>';
-    sheet = sheet.replace(/<pageMargins\b[^>]*\/>/,'');
-    sheet = sheet.replace('</worksheet>',()=>margins+'</worksheet>');
     write('xl/worksheets/sheet1.xml',sheet);
     return XLSX.CFB.write(zip,{type:'buffer',fileType:'zip',compression:true});
 }

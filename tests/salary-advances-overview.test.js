@@ -108,3 +108,28 @@ test('all generated XML parts parse strictly and replacement metacharacters in n
     assert.ok([...Array.from(styles.getElementsByTagName('numFmt'))].some(node =>
         node.getAttribute('formatCode') === '"總金額$"#,##0"元"'));
 });
+
+test('overview worksheet follows the schema child sequence including page margins before ignored errors', () => {
+    // CT_Worksheet sequence, ISO/IEC 29500-1 A.2.
+    const sequence = ['sheetPr','dimension','sheetViews','sheetFormatPr','cols','sheetData','sheetCalcPr','sheetProtection',
+        'protectedRanges','scenarios','autoFilter','sortState','dataConsolidate','customSheetViews','mergeCells','phoneticPr',
+        'conditionalFormatting','dataValidations','hyperlinks','printOptions','pageMargins','pageSetup','headerFooter',
+        'rowBreaks','colBreaks','customProperties','cellWatches','ignoredErrors','smartTags','drawing','legacyDrawing',
+        'legacyDrawingHF','picture','oleObjects','controls','webPublishItems','tableParts','extLst'];
+    for (const rows of [[],[{requestId:'fixture',employeeId:'001',employeeName:'Synthetic',applicationMonth:'2026-12',
+        status:'approved',requestedAmount:1200,approvedAmount:1200}]]) {
+        const buffer = createSalaryAdvanceWorkbook(rows,'2026-12',[{id:'001',name:'Synthetic'}]);
+        const zip = XLSX.CFB.read(buffer,{type:'buffer'});
+        const xml = Buffer.from(XLSX.CFB.find(zip,'/xl/worksheets/sheet1.xml').content).toString('utf8');
+        const root = new DOMParser().parseFromString(xml,'application/xml').documentElement;
+        const names = Array.from(root.childNodes).filter(node=>node.nodeType === 1).map(node=>node.localName);
+        assert.equal(names.filter(name=>name === 'pageMargins').length,1);
+        let previous = -1;
+        for (const name of names) {
+            const index = sequence.indexOf(name);
+            assert.ok(index >= previous && index >= 0,'schema child order at '+name+': '+names.join(','));
+            previous = index;
+        }
+        assert.ok(names.indexOf('pageMargins') < names.indexOf('ignoredErrors'));
+    }
+});
