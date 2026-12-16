@@ -123,6 +123,7 @@ $projectFiles = @(
     "package.json.txt",
     "preload.js",
     "server.js",
+    "browser-assets.js",
     "browser-accounts.js",
     "browser-device-diagnostics.js",
     "device-proof.js",

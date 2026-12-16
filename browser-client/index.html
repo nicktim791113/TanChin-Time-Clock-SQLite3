@@ -4,28 +4,51 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>TanChin Browser Portal</title>
-    <link rel="stylesheet" href="./style.css?v=20261216-v1630">
-    <link rel="stylesheet" href="./request-calendar.css?v=20261216-v1630">
-    <link rel="stylesheet" href="./employee-browser-settings.css?v=20261216-v1630">
-    <link rel="stylesheet" href="./supervisor.css?v=20261216-v1630">
-    <link rel="stylesheet" href="./employee-reasons.css?v=20261216-v1630">
-    <link rel="stylesheet" href="./leave-entitlements.css?v=20261216-v1630">
-    <link rel="stylesheet" href="./leave-usage.css?v=20261216-v1630">
-    <link rel="stylesheet" href="./employee-attendance.css?v=20261216-v1630">
-    <link rel="stylesheet" href="./conditional-overtime.css?v=20261216-v1630">
-    <link rel="stylesheet" href="./approved-corrections.css?v=20261216-v1630">
-    <link rel="stylesheet" href="./approved-change-requests.css?v=20261216-v1630">
-    <link rel="stylesheet" href="./approved-voids.css?v=20261216-v1630">
-    <link rel="stylesheet" href="./annual-leave.css?v=20261216-v1630">
-    <link rel="stylesheet" href="./leave-days.css?v=20261216-v1630">
-    <link rel="stylesheet" href="./salary-advances.css?v=20261216-v1630">
-    <link rel="stylesheet" href="./dashboard-metrics.css?v=20261216-v1630">
-    <link rel="stylesheet" href="./admin-directory.css?v=20261216-v1630">
-    <link rel="stylesheet" href="./device-recovery.css?v=20261216-v1630">
-    <link rel="stylesheet" href="./workbench.css?v=20261216-v1630">
-    <link rel="stylesheet" href="./employee-workbench.css?v=20261216-v1630">
-    <link rel="stylesheet" href="./employee-requests.css?v=20261216-v1630">
-    <link rel="stylesheet" href="./back-to-top.css?v=20261216-v1630">
+    <script>
+        // This listener runs before the stylesheet and deferred scripts can fail.
+        (() => {
+            let failed = false;
+            const fail = event => {
+                if (event.target === window || ['SCRIPT', 'LINK'].includes(event.target.tagName)) failed = true;
+            };
+            window.addEventListener('error', fail, true);
+            const slow = setTimeout(() => {
+                const message = document.getElementById('login-startup');
+                if (message) message.textContent = '載入較慢，請確認已連上公司網路';
+            }, 8000);
+            document.addEventListener('DOMContentLoaded', () => {
+                clearTimeout(slow);
+                window.removeEventListener('error', fail, true);
+                if (!failed) return;
+                document.getElementById('login-startup').textContent = '載入失敗，請確認公司網路';
+                document.getElementById('login-retry').hidden = false;
+            });
+        })();
+    </script>
+    <!-- bundle:portal.css -->
+    <link rel="stylesheet" href="./style.css?v=20261216-v1631">
+    <link rel="stylesheet" href="./request-calendar.css?v=20261216-v1631">
+    <link rel="stylesheet" href="./employee-browser-settings.css?v=20261216-v1631">
+    <link rel="stylesheet" href="./supervisor.css?v=20261216-v1631">
+    <link rel="stylesheet" href="./employee-reasons.css?v=20261216-v1631">
+    <link rel="stylesheet" href="./leave-entitlements.css?v=20261216-v1631">
+    <link rel="stylesheet" href="./leave-usage.css?v=20261216-v1631">
+    <link rel="stylesheet" href="./employee-attendance.css?v=20261216-v1631">
+    <link rel="stylesheet" href="./conditional-overtime.css?v=20261216-v1631">
+    <link rel="stylesheet" href="./approved-corrections.css?v=20261216-v1631">
+    <link rel="stylesheet" href="./approved-change-requests.css?v=20261216-v1631">
+    <link rel="stylesheet" href="./approved-voids.css?v=20261216-v1631">
+    <link rel="stylesheet" href="./annual-leave.css?v=20261216-v1631">
+    <link rel="stylesheet" href="./leave-days.css?v=20261216-v1631">
+    <link rel="stylesheet" href="./salary-advances.css?v=20261216-v1631">
+    <link rel="stylesheet" href="./dashboard-metrics.css?v=20261216-v1631">
+    <link rel="stylesheet" href="./admin-directory.css?v=20261216-v1631">
+    <link rel="stylesheet" href="./device-recovery.css?v=20261216-v1631">
+    <link rel="stylesheet" href="./workbench.css?v=20261216-v1631">
+    <link rel="stylesheet" href="./employee-workbench.css?v=20261216-v1631">
+    <link rel="stylesheet" href="./employee-requests.css?v=20261216-v1631">
+    <link rel="stylesheet" href="./back-to-top.css?v=20261216-v1631">
+    <!-- endbundle -->
 </head>
 <body>
     <div class="page-shell">
@@ -63,32 +86,33 @@
                         <p class="section-kicker">登入入口</p>
                         <h2>帳號登入</h2>
                     </div>
-                    <div class="live-pill">
-                        <span class="dot"></span>
-                        <span>即時連線中，Express 服務運作正常</span>
+                    <div class="live-pill" role="status">
+                        <span id="login-startup">正在載入登入功能…</span>
+                        <a id="login-retry" href="./" hidden>重新載入</a>
                     </div>
                 </div>
 
                 <div class="role-selector" id="role-selector">
-                    <button type="button" class="role-chip active" data-role="account">一般登入</button>
-                    <button type="button" class="role-chip" data-role="system_admin">系統管理者</button>
+                    <button type="button" class="role-chip active" data-role="account" disabled>一般登入</button>
+                    <button type="button" class="role-chip" data-role="system_admin" disabled>系統管理者</button>
                 </div>
 
                 <div class="role-help" id="role-help"></div>
 
-                <form id="login-form" class="login-form">
+                <form id="login-form" class="login-form" method="post">
                     <label class="field">
                         <span id="employee-id-label">員工編號</span>
                         <input id="employee-id-input" name="employeeId" type="text" autocomplete="username" placeholder="輸入員工編號" required>
                     </label>
 
                     <label class="field">
-                        <span id="secret-label">密碼</span>
-                        <input id="secret-input" name="secret" type="password" autocomplete="current-password" placeholder="輸入登入密碼" required>
+                        <span id="secret-label">卡號或個人網頁密碼</span>
+                        <input id="secret-input" name="secret" type="password" autocomplete="current-password" placeholder="輸入卡號或個人網頁密碼" required>
                     </label>
 
-                    <button id="login-submit-btn" class="primary-btn" type="submit">員工登入</button>
+                    <button id="login-submit-btn" class="primary-btn" type="submit" disabled>登入</button>
                 </form>
+                <noscript>請啟用 JavaScript 後重新載入，才能登入。</noscript>
 
                 <div id="login-message" class="inline-message" aria-live="polite"></div>
             </section>
@@ -143,35 +167,51 @@
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m6 12 6-6 6 6M12 6v14M5 3h14"/></svg>
         <span>回到頂端</span>
     </button>
-    <script src="./back-to-top.js?v=20261216-v1630" defer></script>
-    <script src="./device-identity.js?v=20261216-v1630" defer></script>
-    <script src="./overtime-defaults.js?v=20261216-v1630" defer></script>
-    <script src="./request-timing-warning.js?v=20261216-v1630" defer></script>
-    <script src="./employee-reasons.js?v=20261216-v1630" defer></script>
-    <script src="./app.js?v=20261216-v1630" defer></script>
-    <script src="./leave-days.js?v=20261216-v1630" defer></script>
-    <script src="./admin-directory.js?v=20261216-v1630" defer></script>
-    <script src="./web-account.js?v=20261216-v1630" defer></script>
-    <script src="./device-recovery.js?v=20261216-v1630" defer></script>
-    <script src="./meals.js?v=20261216-v1630" defer></script>
-    <script src="./request-calendar.js?v=20261216-v1630" defer></script>
-    <script src="./supervisor.js?v=20261216-v1630" defer></script>
-    <script src="./leave-entitlements.js?v=20261216-v1630" defer></script>
-    <script src="./annual-leave.js?v=20261216-v1630" defer></script>
-    <script src="./leave-usage.js?v=20261216-v1630" defer></script>
-    <script src="./salary-advances.js?v=20261216-v1630" defer></script>
-    <script src="./employee-workbench.js?v=20261216-v1630" defer></script>
-    <script src="./employee-requests.js?v=20261216-v1630" defer></script>
-    <script src="./dashboard-metrics.js?v=20261216-v1630" defer></script>
-    <script src="./leave-audit.js?v=20261216-v1630" defer></script>
-    <script src="./employee-browser-settings.js?v=20261216-v1630" defer></script>
-    <script src="./approved-corrections.js?v=20261216-v1630" defer></script>
-    <script src="./approved-voids.js?v=20261216-v1630" defer></script>
-    <script src="./approved-change-requests.js?v=20261216-v1630" defer></script>
-    <script src="./employee-attendance.js?v=20261216-v1630" defer></script>
-    <script src="./conditional-overtime.js?v=20261216-v1630" defer></script>
-    <script src="./workbench-help.js?v=20261216-v1630" defer></script>
-    <script src="./admin-shell.js?v=20261216-v1630" defer></script>
-    <script src="./release-notes.js?v=20261216-v1630" defer></script>
+    <!-- bundle:device.js -->
+    <script src="./back-to-top.js?v=20261216-v1631" defer></script>
+    <script src="./device-identity.js?v=20261216-v1631" defer></script>
+    <!-- endbundle -->
+    <!-- bundle:defaults.js -->
+    <script src="./overtime-defaults.js?v=20261216-v1631" defer></script>
+    <!-- endbundle -->
+    <!-- bundle:portal.js -->
+    <script src="./request-timing-warning.js?v=20261216-v1631" defer></script>
+    <script src="./employee-reasons.js?v=20261216-v1631" defer></script>
+    <script src="./app.js?v=20261216-v1631" defer></script>
+    <!-- endbundle -->
+    <!-- bundle:workspaces.js -->
+    <script src="./leave-days.js?v=20261216-v1631" defer></script>
+    <script src="./admin-directory.js?v=20261216-v1631" defer></script>
+    <script src="./web-account.js?v=20261216-v1631" defer></script>
+    <script src="./device-recovery.js?v=20261216-v1631" defer></script>
+    <script src="./meals.js?v=20261216-v1631" defer></script>
+    <script src="./request-calendar.js?v=20261216-v1631" defer></script>
+    <script src="./supervisor.js?v=20261216-v1631" defer></script>
+    <script src="./leave-entitlements.js?v=20261216-v1631" defer></script>
+    <script src="./annual-leave.js?v=20261216-v1631" defer></script>
+    <script src="./leave-usage.js?v=20261216-v1631" defer></script>
+    <!-- endbundle -->
+    <!-- bundle:advances.js -->
+    <script src="./salary-advances.js?v=20261216-v1631" defer></script>
+    <!-- endbundle -->
+    <!-- bundle:requests.js -->
+    <script src="./employee-workbench.js?v=20261216-v1631" defer></script>
+    <script src="./employee-requests.js?v=20261216-v1631" defer></script>
+    <script src="./dashboard-metrics.js?v=20261216-v1631" defer></script>
+    <script src="./leave-audit.js?v=20261216-v1631" defer></script>
+    <script src="./employee-browser-settings.js?v=20261216-v1631" defer></script>
+    <script src="./approved-corrections.js?v=20261216-v1631" defer></script>
+    <script src="./approved-voids.js?v=20261216-v1631" defer></script>
+    <script src="./approved-change-requests.js?v=20261216-v1631" defer></script>
+    <script src="./employee-attendance.js?v=20261216-v1631" defer></script>
+    <!-- endbundle -->
+    <!-- bundle:review.js -->
+    <script src="./conditional-overtime.js?v=20261216-v1631" defer></script>
+    <!-- endbundle -->
+    <!-- bundle:tools.js -->
+    <script src="./workbench-help.js?v=20261216-v1631" defer></script>
+    <script src="./admin-shell.js?v=20261216-v1631" defer></script>
+    <script src="./release-notes.js?v=20261216-v1631" defer></script>
+    <!-- endbundle -->
 </body>
 </html>

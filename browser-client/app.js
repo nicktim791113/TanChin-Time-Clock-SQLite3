@@ -13649,6 +13649,7 @@ handleDashboardClick = async function handleDashboardClickAdminRequestPagesOverr
 // ★ [6] 結束。
 
 function initialize() {
+    if (!document.getElementById("login-retry").hidden) return;
     ui.roleSelector.addEventListener("click", (event) => {
         const button = event.target.closest("[data-role]");
         if (!button) return;
@@ -13747,6 +13748,9 @@ function initialize() {
 
     setActiveRole(state.activeRole);
     syncHeroHeader();
+    ui.roleSelector.querySelectorAll(".role-chip").forEach(button => { button.disabled = false; });
+    ui.loginSubmitBtn.disabled = false;
+    document.getElementById("login-startup").textContent = "可以登入";
     loadPublicDisplaySettings();
     restoreSessionIfNeeded();
 }

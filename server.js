@@ -1,4 +1,5 @@
 const express = require('express');
+const { attachBrowserAssets } = require('./browser-assets');
 const path = require('path');
 const fs = require('fs');
 const crypto = require('crypto');
@@ -8084,6 +8085,11 @@ function createServerApp() {
   });
   server.get('/favicon.ico', (request, response) => response.sendFile(path.join(__dirname, 'icon.ico')));
 
+  try {
+    attachBrowserAssets(server, BROWSER_CLIENT_DIR);
+  } catch (error) {
+    console.error('Using original browser assets without bundling:', error.message);
+  }
   server.use('/browser', express.static(BROWSER_CLIENT_DIR));
   server.use('/user-media/sounds', express.static(getCustomSoundsDirectory()));
   server.use('/user-media/themes', express.static(getThemeImagesDirectory()));
