@@ -16,8 +16,8 @@ async function spDiscard() {
     if (document.querySelector('.sp-discard-dialog')) return false;
     return new Promise((resolve) => {
         const dialog = document.createElement('dialog');
-        dialog.className = 'sp-discard-dialog'; dialog.setAttribute('aria-label', '未儲存的代辦內容');
-        dialog.innerHTML = '<p>尚有未儲存的代辦內容，確定捨棄並切換？</p><div class="inline-actions"><button type="button" class="outline-btn" data-sp-discard="no">繼續編輯</button><button type="button" class="primary-btn" data-sp-discard="yes">捨棄並切換</button></div>';
+        dialog.className = 'sp-discard-dialog'; dialog.setAttribute('aria-label', '未儲存的變更');
+        dialog.innerHTML = '<p>尚有未儲存的變更，確定捨棄並切換？</p><div class="inline-actions"><button type="button" class="outline-btn" data-sp-discard="no">繼續編輯</button><button type="button" class="primary-btn" data-sp-discard="yes">捨棄並切換</button></div>';
         const finish = (confirmed) => { dialog.close(); dialog.remove(); resolve(confirmed); };
         dialog.addEventListener('cancel', (event) => { event.preventDefault(); finish(false); });
         dialog.addEventListener('click', (event) => { const button = event.target.closest('[data-sp-discard]'); if (button) finish(button.dataset.spDiscard === 'yes'); });
@@ -42,28 +42,89 @@ function spManagementView() {
 function spManagementViews() {
     return [['review', '主管審核', spCanRoutes()], ['conditional', '條件複核', typeof cotCanSettings === 'function' && cotCanSettings()], ['assignments', '代辦主管', spCanAssignments()]];
 }
-function spReviewPolicyLabel(employee) {
-    const missing = (employee.requiredSupervisorIds || []).filter((id) => !(employee.supervisorIds || []).includes(id));
-    return `<small class="sp-policy-label">${employee.mode === 'required' ? '指定必審主管皆需核准' : '任一位核准即可'}${missing.length ? `；必審主管 ${spEscape(missing.join('、'))} 已停用，請重新指定後才能送新單` : ''}</small>`;
+function spSupervisorIds(employee) {
+    return employee.supervisorIds || [employee.supervisorId].filter(Boolean);
 }
-function spAssignmentTable(data, review = false) {
-    return `<div class="sp-table-scroll"><table class="sp-table"><thead><tr><th>員工</th><th>部門</th><th>${review ? '審核主管' : '指定代辦主管'}</th></tr></thead><tbody>
-        ${data.employees.map((e) => `<tr><td>${spEscape(e.id)} ${spEscape(e.name)}</td><td>${spEscape(e.department)}</td><td>${(review ? e.supervisorIds || [e.supervisorId].filter(Boolean) : e.supervisorIds).map((id) => spEscape(`${id} ${data.employees.find((s) => s.id === id)?.name || '（已不存在）'}${review && e.requiredSupervisorIds?.includes(id) ? '（必審）' : ''}`)).join('、') || '未指定'}${review ? spReviewPolicyLabel(e) : ''}</td></tr>`).join('')}
-        </tbody></table></div>`;
+function spSupervisorNames(ids, staff, required = []) {
+    return ids.map((id) => `${id} ${staff.get(id)?.name || '（已不存在）'}${required.includes(id) ? '（必審）' : ''}`).join('、') || '未指定';
+}
+function spReviewPolicyLabel(employee) {
+    const ids = spSupervisorIds(employee);
+    const missing = (employee.requiredSupervisorIds || []).filter((id) => !ids.includes(id));
+    if (missing.length) return `必審主管 ${missing.join('、')} 已停用，請重新指定後才能送新單`;
+    if (!ids.length) return '本人無法送件';
+    return employee.mode === 'required' ? '指定必審主管皆需核准' : '任一位核准即可';
+}
+function spAssignmentResults(data, kind, query = '', page = 1) {
+    const staff = new Map(data.employees.map((e) => [e.id, e]));
+    const review = kind === 'review', unmatched = kind === 'reviewOnly';
+    const rows = unmatched ? data.reviewOnly.map(({ employeeId, supervisorId }) =>
+        ({ ...staff.get(employeeId), id: employeeId, supervisorIds: [supervisorId] })) : data.employees;
+    const term = query.trim().toLowerCase();
+    const matches = rows.filter((e) => !term || [e.id, e.name, e.department, spSupervisorNames(spSupervisorIds(e), staff, e.requiredSupervisorIds)]
+        .some((value) => String(value || '').toLowerCase().includes(term)));
+    const size = 15, pages = Math.max(1, Math.ceil(matches.length / size));
+    page = Math.min(pages, Math.max(1, page));
+    const visible = matches.slice((page - 1) * size, page * size);
+    return `<div class="sp-list-pages">
+        <span role="status">共 ${matches.length} 筆 · 第 ${page}／${pages} 頁</span>
+        ${spButton('list-page', '上一頁', `data-page="${page - 1}"`, page === 1)}
+        ${spButton('list-page', '下一頁', `data-page="${page + 1}"`, page === pages)}
+        </div>${!matches.length ? '<p class="helper-text">沒有符合條件的資料。</p>' : `
+        <div class="sp-table-scroll"><table class="sp-table"><thead><tr><th>員工</th><th>部門</th>
+        <th>${unmatched ? '審核主管（尚未有代辦授權）' : review ? '審核主管' : '指定代辦主管'}</th>${review ? '<th>審核規則</th>' : ''}</tr></thead><tbody>
+        ${visible.map((e) => `<tr><td>${spEscape(e.id)} ${spEscape(e.name)}</td><td data-label="部門">${spEscape(e.department || '－')}</td>
+            <td data-label="${review || unmatched ? '審核主管' : '代辦主管'}">${spEscape(spSupervisorNames(spSupervisorIds(e), staff, e.requiredSupervisorIds))}</td>${review ? `<td data-label="審核規則">${spEscape(spReviewPolicyLabel(e))}</td>` : ''}</tr>`).join('')}
+        </tbody></table></div>`}`;
+}
+function spAssignmentTable(data, kind) {
+    const label = { review: '目前審核主管', assignments: '目前代辦主管', reviewOnly: '可審核、未獲代辦授權的主管' }[kind];
+    const check = kind === 'reviewOnly';
+    return `<section class="sp-list" data-sp-list="${kind}" aria-label="${label}">
+        ${check ? `<details><summary>${label}（${data.reviewOnly.length} 筆）</summary>
+        <p class="helper-text">以下主管可以審核所列員工的申請。若也需替員工送件，請另在本頁設定代辦授權。此清單與週六加班條件複核分開。</p>` : ''}
+        <div class="sp-list-heading">${check ? '' : `<h4>${label}</h4>`}
+            <input type="search" data-sp-list-search aria-label="搜尋${label}" placeholder="搜尋工號、姓名、部門或主管">
+        </div>
+        <div data-sp-results>${spAssignmentResults(data, kind)}</div>${check ? '</details>' : ''}
+    </section>`;
+}
+function spUpdateList(list, page = 1) {
+    const kind = list.dataset.spList;
+    const data = kind === 'review' ? supervisorState.routes : supervisorState.assignments;
+    if (data) list.querySelector('[data-sp-results]').innerHTML = spAssignmentResults(data, kind, list.querySelector('[data-sp-list-search]').value, page);
+}
+function spAssignmentForm(data, review) {
+    if (!data.employees.length) return '<p>尚無可設定的員工。</p>';
+    const role = review ? '審核主管' : '代辦主管';
+    return `<form data-sp-form="${review ? 'reviewers' : 'assignments'}/batch" class="sp-form sp-assignment-form">
+        ${renderAdminPaperEmployeePicker(data.employees, `設定${role}的員工`, [], { name: review ? 'reviewEmployeeIds' : 'assignmentEmployeeIds', maxSelection: 100 })}
+        <div class="sp-operation">
+            <label class="field"><span>設定模式</span><select name="${review ? 'assignmentMode' : 'mode'}" data-sp-mode>
+                <option value="add">新增主管</option><option value="remove">移除指定主管</option>
+                <option value="replace">取代全部主管</option><option value="clear">清空主管</option>
+            </select></label>
+            ${review ? `<label class="field" data-sp-policy hidden><span>審核規則</span><select name="reviewMode" disabled>
+                <option value="any">任一位核准即可</option><option value="required">指定必審主管皆需核准</option></select></label>` : ''}
+            <span class="helper-text" data-sp-mode-help>保留每位員工原有的主管，只加入本次勾選的人。</span>
+        </div>
+        <div data-sp-targets>${renderAdminPaperEmployeePicker(data.employees, `指定的${role}`, [], { name: review ? 'reviewSupervisorIds' : 'supervisorIds', maxSelection: 100 })}</div>
+        ${review ? '<div data-sp-required hidden></div>' : ''}
+        <div class="sp-preview"><strong>變更預覽</strong><div data-sp-preview aria-live="polite">請先選擇要調整的員工。</div></div>
+        <label class="sp-confirm sp-clear-warning" data-sp-clear-confirm hidden><input type="checkbox" name="confirmClear" disabled>確認清空預覽中將變為「未指定」的員工之${role}</label>
+        <div class="sp-assignment-submit-row">
+            ${spField('設定原因', 'reason', 'text', '', 'maxlength="500"')}
+            <label class="sp-confirm"><input type="checkbox" name="${review ? 'confirmReview' : 'confirmAssignment'}" required>已核對預覽，確認更新勾選員工的${role}</label>
+            <button type="submit" class="primary-btn" disabled>${review ? '批量儲存審核主管' : '批量儲存主管指定'}</button>
+        </div>
+        <div data-sp-save-error role="alert"></div>
+    </form>`;
 }
 function spRenderRoutes() {
     if (!spCanRoutes()) return '';
     const data = supervisorState.routes;
-    return `<section class="sp-route-section"><h3>請假／加班共用主管審核路徑</h3>${!data ? '<p role="status">讀取共用審核路徑中…</p>' : `
-        ${data.employees.length ? `<form data-sp-form="reviewers/batch" class="sp-form">
-            ${renderAdminPaperEmployeePicker(data.employees, '設定審核主管的員工', [], { name: 'reviewEmployeeIds', maxSelection: 100 })}
-            ${renderAdminPaperEmployeePicker(data.employees, '指定的審核主管', [], { name: 'reviewSupervisorIds', maxSelection: 100 })}
-            <div data-sp-required hidden></div>
-            <div class="sp-review-submit-row"><label class="field"><span>審核規則</span><select name="reviewMode"><option value="any">任一位核准即可</option><option value="required">指定必審主管皆需核准</option></select></label>${spField('設定原因', 'reason', 'text', '', 'maxlength="500"')}
-                <label class="sp-confirm"><input type="checkbox" name="confirmReview" required>確認更新所有勾選員工的請假／加班審核主管</label>
-                <button class="primary-btn" type="submit">批量儲存審核主管</button></div>
-            <label class="sp-confirm" data-sp-review-clear-confirm><input type="checkbox" name="confirmClear" required>確認清除所選員工的審核主管（未選主管）</label>
-        </form>` : '<p>尚無可設定的員工。</p>'}${spAssignmentTable(data, true)}`}</section>`;
+    return `<section class="sp-route-section"><h3>請假／加班共用主管審核路徑</h3>${!data ? '<p role="status">讀取共用審核路徑中…</p>' :
+        spAssignmentForm(data, true) + spAssignmentTable(data, 'review')}</section>`;
 }
 function spTargets(meal = false) {
     const employees = supervisorState.data.employees;
@@ -84,21 +145,8 @@ function renderSupervisorAssignments() {
             </div></nav></aside><div class="workspace-subnav-content">
         ${view === 'conditional' ? cotRenderSettings() : view === 'review' ? `<div class="sp-toolbar">${spButton('refresh', '重新整理')}</div>${spRenderRoutes()}` : `
         <div class="sp-toolbar"><h3>指定代辦主管</h3>${spButton('refresh', '重新整理')}</div>
-        ${!data ? '<p role="status">讀取主管指定資料中…</p>' : `${data.employees.length ? `<form data-sp-form="assignments/batch" class="sp-form">
-            ${renderAdminPaperEmployeePicker(data.employees, '設定主管的員工', [], { name: 'assignmentEmployeeIds', maxSelection: 100 })}
-            ${renderAdminPaperEmployeePicker(data.employees, '指定的代辦主管', [], { name: 'supervisorIds', maxSelection: 100 })}
-            <div class="sp-assignment-submit-row"><label class="field"><span>設定模式</span><select name="mode">
-                <option value="add">新增主管（保留原指定）</option><option value="replace">取代主管（改為本次勾選）</option>
-            </select></label>
-            ${spField('設定原因', 'reason', 'text', '', 'maxlength="500"')}
-            <label class="sp-confirm"><input type="checkbox" name="confirmAssignment" required>確認依所選模式更新所有勾選員工的代辦主管授權</label>
-            <button type="submit" class="primary-btn" ${supervisorState.busy ? 'disabled' : ''}>批量儲存主管指定</button>
-            </div><label class="sp-confirm" data-sp-clear-confirm hidden><input type="checkbox" name="confirmClear" disabled>確認清除所有勾選員工的全部代辦主管授權（未選主管）</label>
-        </form>` : '<p>尚無可設定的員工。</p>'}
-        ${data.reviewOnly?.length ? `<section aria-label="可審核、未獲代辦授權的主管"><h4>可審核、未獲代辦授權的主管</h4>
-            <p class="helper-text">以下主管可審核所列員工的申請。若也需替該員工送件，請另在本頁設定代辦授權。這份清單只供核對，與週六加班條件複核的主複核或備援指派分開。</p>
-            <div class="sp-table-scroll"><table class="sp-table"><thead><tr><th>員工</th><th>審核主管（尚未有代辦授權）</th></tr></thead><tbody>${data.reviewOnly.map((r) => `<tr><td>${spEscape(r.employeeId)} ${spEscape(data.employees.find((e) => e.id === r.employeeId)?.name || '')}</td><td>${spEscape(r.supervisorId)} ${spEscape(data.employees.find((e) => e.id === r.supervisorId)?.name || '')}</td></tr>`).join('')}</tbody></table></div>
-        </section>` : ''}${spAssignmentTable(data)}`}`}
+        ${!data ? '<p role="status">讀取主管指定資料中…</p>' : spAssignmentForm(data, false) + spAssignmentTable(data, 'assignments') +
+            (data.reviewOnly?.length ? spAssignmentTable(data, 'reviewOnly') : '')}`}
         </div></div>
     </section>`;
 }
@@ -225,20 +273,99 @@ function spPaint() {
         spLoadLeaveMeals(spRoot()?.querySelector('[data-sp-form="leave"]')).catch(() => {});
     }
 }
-function spSyncAssignmentClear(form, reset = false) {
+function spAssignmentPlan(fields, review) {
+    const data = review ? supervisorState.routes : supervisorState.assignments;
+    const staff = new Map(data.employees.map((e) => [e.id, e]));
+    const employeeIds = fields.getAll(review ? 'reviewEmployeeIds' : 'assignmentEmployeeIds');
+    const operation = fields.getAll(review ? 'assignmentMode' : 'mode')[0];
+    const supervisorIds = operation === 'clear' ? [] : fields.getAll(review ? 'reviewSupervisorIds' : 'supervisorIds');
+    const target = new Set(supervisorIds);
+    const replace = operation === 'replace';
+    const mode = review && replace ? fields.getAll('reviewMode')[0] : 'any';
+    const required = mode === 'required' ? fields.getAll('requiredSupervisorIds') : [];
+    const body = {
+        employeeIds, supervisorIds, reason: fields.getAll('reason')[0] || '', confirmClear: fields.has('confirmClear'),
+        revisions: Object.fromEntries(employeeIds.map((id) => [id, staff.get(id)?.revision])),
+        ...(review ? { assignmentMode: operation, mode, requiredSupervisorIds: required, confirmReview: fields.has('confirmReview') }
+            : { mode: operation, confirmAssignment: fields.has('confirmAssignment') })
+    };
+    if (!employeeIds.length || employeeIds.length > 100) return { error: '請選擇 1 至 100 位要調整的員工。' };
+    if (!['add', 'remove', 'replace', 'clear'].includes(operation)) return { error: '請選擇設定模式。' };
+    if (employeeIds.some((id) => !staff.has(id))) return { error: '員工名單已變更，請重新整理。' };
+    if (employeeIds.some((id) => target.has(id))) return { error: '不可指定員工本人為自己的主管，請調整勾選名單。' };
+    const delta = operation === 'add' || operation === 'remove';
+    let error = '';
+    if (operation !== 'clear' && !target.size) error = '請至少勾選一位主管。要移除全部指定，請選「清空主管」。';
+    else if (mode === 'required' && !required.length) error = '請勾選至少一位必審主管。';
+    const rows = employeeIds.map((id) => {
+        const employee = staff.get(id);
+        const before = spSupervisorIds(employee);
+        const after = operation === 'add' ? [...new Set([...before, ...supervisorIds])].sort() :
+            operation === 'remove' ? before.filter((s) => !target.has(s)) : [...supervisorIds];
+        const oldRequired = employee.requiredSupervisorIds || [];
+        const nextRequired = delta ? oldRequired.filter((s) => after.includes(s)) : required;
+        const nextMode = after.length && delta ? employee.mode || 'any' : mode;
+        if (after.length > 100) error = `${id} 的主管超過 100 位，請調整勾選名單。`;
+        if (review && delta) {
+            if (after.length && nextMode === 'required' && !nextRequired.length) error = `${id} 將失去最後一位必審主管。請用「取代全部主管」重新設定審核規則。`;
+            if (before.some((s) => !staff.has(s)) || oldRequired.some((s) => !before.includes(s))) error = `${id} 的原主管已失效，請用「取代全部主管」重新設定。`;
+        }
+        const sameIds = (a, b) => a.length === b.length && a.every((s) => b.includes(s));
+        const changed = !sameIds(before, after) || !sameIds(oldRequired, nextRequired) || (employee.mode || 'any') !== nextMode;
+        const auto = review && after.length <= 1 && nextMode === 'any';
+        return { employee, before, after, oldRequired, nextRequired, auto, changed };
+    });
+    const changed = rows.filter((row) => row.changed).length;
+    const clearing = rows.filter((row) => row.before.length && !row.after.length).length;
+    if (!changed && !error) error = '所選員工的指定沒有變更，無需儲存。';
+    return { rows, staff, body, error, changed, clearing, showAfter: operation === 'clear' || target.size > 0 };
+}
+function spAssignmentPreview(plan, review) {
+    const { rows, staff, error, changed, showAfter } = plan;
+    const message = error ? `<p class="sp-preview-notice">${spEscape(error)}</p>` : '';
+    if (!rows) return message;
+    const summary = showAfter ? `將變更 ${changed} 位 · 維持原設定 ${rows.length - changed} 位` : `已選 ${rows.length} 位員工`;
+    const auto = review && showAfter && !error && rows.some((r) => r.auto);
+    return `<span>${summary}</span>${message}
+        ${auto ? '<p class="sp-preview-notice">代辦自動通過主管關時，請假仍須管理部複核，加班仍適用週六條件複核。</p>' : ''}
+        <div class="sp-table-scroll"><table class="sp-table"><thead><tr><th>員工</th><th>目前主管</th><th>變更後主管</th>${review ? '<th>授權主管代辦時</th>' : ''}</tr></thead>
+        <tbody>${rows.map((r) => `<tr><td>${spEscape(r.employee.id)} ${spEscape(r.employee.name)}</td>
+            <td data-label="目前主管">${spEscape(spSupervisorNames(r.before, staff, r.oldRequired))}</td>
+            <td data-label="變更後主管">${!showAfter ? '待選擇' : !r.changed ? '不變' : spEscape(spSupervisorNames(r.after, staff, r.nextRequired))}
+            ${review && showAfter && !r.after.length ? '<small class="sp-policy-label">本人將無法送件</small>' : ''}</td>
+            ${review ? `<td data-label="主管代辦時">${!showAfter || (error && changed) ? '－' : r.auto ? '自動通過主管關' : '須送主管審核'}</td>` : ''}</tr>`).join('')}</tbody></table></div>`;
+}
+function spSyncAssignment(form) {
     const review = form?.dataset.spForm === 'reviewers/batch';
     if (!review && form?.dataset.spForm !== 'assignments/batch') return;
-    const clearing = review ? !form.querySelector('[name="reviewSupervisorIds"]:checked') : form.querySelector('[name="mode"]').value === 'replace' && !form.querySelector('[name="supervisorIds"]:checked');
-    const label = form.querySelector(review ? '[data-sp-review-clear-confirm]' : '[data-sp-clear-confirm]'), control = label.querySelector('input');
-    label.hidden = !clearing; control.disabled = !clearing; control.required = clearing;
-    if (reset || !clearing) control.checked = false;
-    if (review) spSyncRequired(form);
+    const operation = form.querySelector('[data-sp-mode]').value;
+    form.querySelector('[data-sp-mode-help]').textContent = {
+        add: '保留每位員工原有的主管，只加入本次勾選的人。',
+        remove: '只移除下方勾選的主管，保留其他人。',
+        replace: '每位員工的名單都會改成下方勾選的主管，未勾選者將移除。',
+        clear: '清除所選員工的全部指定。' + (review ? '員工將無法自行申請請假或加班。' : '原主管將無法再代辦。')
+    }[operation];
+    form.querySelector('[data-sp-targets]').hidden = operation === 'clear';
+    if (review) spSyncRequired(form, operation === 'replace');
+    const plan = spAssignmentPlan(new FormData(form), review);
+    form.querySelector('[data-sp-preview]').innerHTML = spAssignmentPreview(plan, review);
+    form.querySelector('[data-sp-save-error]').textContent = '';
+    form.querySelector('[type="submit"]').disabled = Boolean(plan.error);
+    form.querySelector('[name="confirmReview"], [name="confirmAssignment"]').checked = false;
+    const label = form.querySelector('[data-sp-clear-confirm]'), control = label.querySelector('input');
+    label.hidden = control.disabled = Boolean(plan.error || !plan.clearing);
+    control.required = !label.hidden;
+    control.checked = false;
 }
-function spSyncRequired(form) {
+function spSyncRequired(form, replace) {
+    const rule = form.querySelector('[name="reviewMode"]');
+    form.querySelector('[data-sp-policy]').hidden = rule.disabled = !replace;
     const root = form.querySelector('[data-sp-required]');
-    const enabled = form.querySelector('[name="reviewMode"]').value === 'required'; root.hidden = !enabled;
-    if (!enabled) { root.innerHTML = ''; return; }
+    root.hidden = !replace || rule.value !== 'required';
+    if (root.hidden) { root.innerHTML = ''; delete root.dataset.ids; return; }
     const ids = [...form.querySelectorAll('[name="reviewSupervisorIds"]:checked')].map((input) => input.value);
+    if (root.dataset.ids === JSON.stringify(ids)) return;
+    root.dataset.ids = JSON.stringify(ids);
     const selectedIds = [...root.querySelectorAll('[name="requiredSupervisorIds"]:checked')].map((input) => input.value);
     root.innerHTML = renderAdminPaperEmployeePicker(supervisorState.routes.employees.filter((e) => ids.includes(e.id)), '必須核准的主管', [], { name: 'requiredSupervisorIds', selectedIds, maxSelection: 100 });
     root.querySelectorAll('[data-paper-employee-field]').forEach(syncAdminPaperEmployeePicker);
@@ -319,7 +446,7 @@ handleDashboardClick = async function handleSupervisorClick(event) {
         const after = [...field.querySelectorAll('[data-paper-employee-checkbox]:checked')].map((input) => input.value).join('\n');
         if (before !== after) {
             supervisorState.dirty = true;
-            spSyncAssignmentClear(button.closest('[data-sp-form]'), true);
+            spSyncAssignment(button.closest('[data-sp-form]'));
             spLoadLeaveMeals(button.closest('[data-sp-form]')).catch(() => {});
         }
         return;
@@ -334,6 +461,7 @@ handleDashboardClick = async function handleSupervisorClick(event) {
         return spPreviousClick(event);
     }
     event.preventDefault(); if (supervisorState.busy) return;
+    if (action === 'sp-list-page') { spUpdateList(button.closest('[data-sp-list]'), Number(button.dataset.page)); return; }
     if (action === 'sp-reason-preset') { const input = button.closest('[data-sp-form]').elements[button.dataset.field]; input.value = spPresets().values[Number(button.dataset.index)] || ''; input.dispatchEvent(new Event('input', { bubbles: true })); return; }
     if (action === 'sp-reason-settings') { spOpenReasons(); return; }
     if (action === 'sp-auto-overtime-break') {
@@ -410,7 +538,7 @@ handleDashboardChange = async function handleSupervisorChange(event) {
         spSyncOvertime(target.closest('[data-sp-form="overtime"]'), target);
         if (supervisorState.busy) return;
         if (target.matches('[data-paper-employee-checkbox]')) await spPreviousChange(event);
-        spSyncAssignmentClear(target.closest('[data-sp-form]'), target.matches('[name="mode"], [data-paper-employee-checkbox]'));
+        if (target.matches('[data-sp-mode], [name="reviewMode"], [data-paper-employee-checkbox]')) spSyncAssignment(target.closest('[data-sp-form]'));
         if (target.matches('[data-leave-meal-choice]')) leaveMealState(target.closest('[data-sp-form]')).selected[target.dataset.leaveMealChoice] = target.checked;
         else spLoadLeaveMeals(target.closest('[data-sp-form]')).catch(() => {});
         supervisorState.dirty = true; return;
@@ -440,23 +568,20 @@ handleDashboardSubmit = async function handleSupervisorSubmit(event) {
     event.preventDefault(); if (supervisorState.busy) return;
     const fields = new FormData(form), operation = form.dataset.spForm, body = Object.fromEntries(fields);
     if (!['assignments/batch', 'reviewers/batch'].includes(operation) && !spCanWrite()) { spMessage('身份模擬無法送出代辦異動，請以主管本人登入。'); return; }
-    if (operation === 'assignments/batch') {
-        body.employeeIds = fields.getAll('assignmentEmployeeIds'); body.supervisorIds = fields.getAll('supervisorIds');
-        body.confirmAssignment = fields.has('confirmAssignment');
-        body.confirmClear = fields.has('confirmClear');
-        if (!body.employeeIds.length || body.employeeIds.length > 100) { spMessage('請選擇 1 至 100 位設定員工。'); return; }
-        if (body.employeeIds.some((id) => body.supervisorIds.includes(id))) { spMessage('設定員工與主管不可包含相同的人（不可指定本人）。'); return; }
-        if (body.mode === 'add' && !body.supervisorIds.length) { spMessage('新增模式請至少選擇一位主管。'); return; }
-        body.revisions = Object.fromEntries(supervisorState.assignments.employees.filter((e) => body.employeeIds.includes(e.id)).map((e) => [e.id, e.revision]));
-        delete body.assignmentEmployeeIds;
-    } else if (operation === 'reviewers/batch') {
-        body.employeeIds = fields.getAll('reviewEmployeeIds'); body.supervisorIds = fields.getAll('reviewSupervisorIds');
-        body.mode = fields.get('reviewMode'); body.requiredSupervisorIds = body.mode === 'required' ? fields.getAll('requiredSupervisorIds') : [];
-        body.confirmReview = fields.has('confirmReview'); body.confirmClear = fields.has('confirmClear');
-        if (!body.employeeIds.length || body.employeeIds.length > 100) { spMessage('請選擇 1 至 100 位設定員工。'); return; }
-        if (body.employeeIds.some((id) => body.supervisorIds.includes(id))) { spMessage('不可指定員工本人為自己的審核主管。'); return; }
-        body.revisions = Object.fromEntries(supervisorState.routes.employees.filter((e) => body.employeeIds.includes(e.id)).map((e) => [e.id, e.revision]));
-        delete body.reviewEmployeeIds; delete body.reviewSupervisorIds; delete body.reviewMode;
+    if (operation === 'assignments/batch' || operation === 'reviewers/batch') {
+        const review = operation === 'reviewers/batch';
+        const plan = spAssignmentPlan(fields, review);
+        const error = plan.error || (!plan.body.reason.trim() ? '請填寫設定原因。' :
+            !fields.has(review ? 'confirmReview' : 'confirmAssignment') ? '請先核對預覽並勾選確認。' :
+            plan.clearing && !plan.body.confirmClear ? '請另外確認清空主管。' : '');
+        const report = (message) => {
+            const label = form.querySelector?.('[data-sp-save-error]');
+            if (label) label.textContent = message;
+            spMessage(message);
+        };
+        if (error) { report(error); return; }
+        try { await spSave(operation, plan.body); } catch (error) { report(error.message); }
+        return;
     } else {
         body.employeeId = operation === 'leave/withdraw' ? fields.get('employeeId') : supervisorState.employeeId;
         if (operation !== 'leave/withdraw') {
@@ -532,6 +657,7 @@ handleRealtimeSyncMessage = async function handleSupervisorSync(payload) {
     return spPreviousSync(payload);
 };
 document.addEventListener('input', (event) => {
+    if (event.target.matches('[data-sp-list-search]')) { spUpdateList(event.target.closest('[data-sp-list]')); return; }
     if (!supervisorState.busy && !event.target.matches('[data-paper-employee-search], [data-paper-employee-height]') && event.target.closest('[data-sp-form]')) supervisorState.dirty = true;
     if (!supervisorState.busy) spSyncOvertime(event.target.closest('[data-sp-form="overtime"]'), event.target);
     if (!supervisorState.busy) spLoadLeaveMeals(event.target.closest('[data-sp-form="leave"]')).catch(() => {});

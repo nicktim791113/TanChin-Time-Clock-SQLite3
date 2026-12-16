@@ -158,8 +158,9 @@ test('supervisor sidebar separates permissions and forms; compact action row ret
     assert.ok(html.includes('name="reviewMode"')); assert.ok(html.includes('data-sp-required'));
     assert.ok(!html.includes('data-sp-form="assignments/batch"')); assert.ok(!html.includes('name="department"'));
     vm.runInContext("supervisorState.managementView='assignments'", context); html = vm.runInContext('renderSupervisorAssignments()', context);
-    const row = html.slice(html.indexOf('<div class="sp-assignment-submit-row">'), html.indexOf('</div><label class="sp-confirm" data-sp-clear-confirm'));
-    for (const text of ['name="mode"', 'name="reason"', 'name="confirmAssignment"', '批量儲存主管指定']) assert.ok(row.includes(text));
+    const row = html.slice(html.indexOf('<div class="sp-assignment-submit-row">'), html.indexOf('</form>'));
+    assert.ok(html.indexOf('name="mode" data-sp-mode') > 0 && html.indexOf('name="mode" data-sp-mode') < html.indexOf('data-picker="supervisorIds"'));
+    for (const text of ['name="reason"', 'name="confirmAssignment"', '批量儲存主管指定']) assert.ok(row.includes(text));
     permissions.delete('admin.supervisors.manage'); html = vm.runInContext('renderSupervisorAssignments()', context);
     assert.ok(!html.includes('data-view="assignments"')); assert.ok(html.includes('reviewers/batch'));
     permissions.add('admin.supervisors.manage'); permissions.delete('admin.leave.settings'); html = vm.runInContext('renderSupervisorAssignments()', context);

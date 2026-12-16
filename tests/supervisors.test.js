@@ -355,7 +355,11 @@ test('supervisor UI escapes staff text, uses inline withdrawal and discards stal
     vm.runInContext(source, context);
     assert.equal(source.includes('window.prompt('), false);
     assert.equal(source.includes('window.confirm('), false);
-    assert.ok(source.includes('name="confirmAssignment" required'));
+    context.renderAdminPaperEmployeePicker = () => '';
+    for (const [review, name] of [[false, 'confirmAssignment'], [true, 'confirmReview']]) {
+        const form = context.spAssignmentForm({ employees: [{ id: 'E1' }] }, review);
+        assert.ok(form.includes(`name="${name}" required`));
+    }
     context.staff = [{ id: 'E1', name: '<script>private</script>', department: 'Test' }];
     const options = vm.runInContext("spOptions(staff, 'E1')", context);
     assert.ok(!options.includes('<script>')); assert.ok(options.includes('&lt;script&gt;'));

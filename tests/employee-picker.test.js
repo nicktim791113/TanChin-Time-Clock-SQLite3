@@ -213,17 +213,93 @@ test('assignment submit sends both selections with per-employee revisions and ke
     assert.equal(context.sent.length, 1);
 });
 
-test('empty replacement requires a separate clear confirmation and changed selection resets it', () => {
-    const context = setup(), control = { checked: true }, label = { querySelector: () => control }, mode = { value: 'add' };
-    let selected = false;
-    context.form = { dataset: { spForm: 'assignments/batch' }, querySelector: (selector) => selector.includes('mode') ? mode : selector.includes('supervisorIds') ? selected ? {} : null : label };
-    vm.runInContext('spSyncAssignmentClear(form)', context); assert.equal(label.hidden, true); assert.equal(control.disabled, true);
-    mode.value = 'replace'; vm.runInContext('spSyncAssignmentClear(form)', context);
-    assert.equal(label.hidden, false); assert.equal(control.required, true); assert.equal(control.disabled, false);
-    control.checked = true; vm.runInContext('spSyncAssignmentClear(form, true)', context); assert.equal(control.checked, false);
-    selected = true; vm.runInContext('spSyncAssignmentClear(form)', context); assert.equal(label.hidden, true); assert.equal(control.required, false);
+test('explicit clear and last removal require confirmation, edits reset both confirmations', async () => {
+    const context = setup();
+    const mode = { value: 'remove' }, control = {}, confirm = {}, label = { querySelector: () => control };
+    const fields = new Map([['assignmentEmployeeIds', ['E1']], ['supervisorIds', ['S1']], ['reason', ['test']]]);
+    context.FormData = class {
+        getAll(key) { return key === 'mode' ? [mode.value] : fields.get(key) || []; }
+        has(key) { return fields.has(key); }
+        *[Symbol.iterator]() { yield* fields; }
+    };
+    const preview = {}, submit = {};
+    context.form = { dataset: { spForm: 'assignments/batch' }, querySelector: (selector) =>
+        ({ '[data-sp-mode]': mode, '[data-sp-clear-confirm]': label, '[data-sp-preview]': preview, '[type="submit"]': submit,
+            '[name="confirmReview"], [name="confirmAssignment"]': confirm })[selector] || {} };
+    context.event = { target: { closest: () => context.form }, preventDefault() {} };
+    vm.runInContext("supervisorState.assignments={employees:[{id:'E1',supervisorIds:['S1']},{id:'S1',name:'One'}]}; spSave = async (op, body) => sent.push(body)", context);
+    context.sent = [];
+    context.spSyncAssignment(context.form);
+    assert.equal(label.hidden, false); assert.equal(control.required, true); assert.match(preview.innerHTML, /未指定/);
+    fields.set('confirmAssignment', ['on']);
+    await context.handleDashboardSubmit(context.event);
+    assert.equal(context.sent.length, 0);
+    control.checked = confirm.checked = true;
+    mode.value = 'replace'; fields.delete('supervisorIds');
+    context.spSyncAssignment(context.form);
+    assert.equal(control.checked, false); assert.equal(confirm.checked, false);
+    assert.equal(label.hidden, true); assert.equal(submit.disabled, true);
+    assert.match(preview.innerHTML, /至少勾選一位主管/);
+    mode.value = 'clear'; fields.set('supervisorIds', ['S1']);
+    context.spSyncAssignment(context.form);
+    assert.equal(control.required, true); assert.equal(submit.disabled, false);
+    fields.set('confirmClear', ['on']);
+    await context.handleDashboardSubmit(context.event);
+    assert.equal(context.sent.length, 1); assert.equal(context.sent[0].mode, 'clear'); assert.equal(context.sent[0].supervisorIds.length, 0);
 });
 
+test('review preview matches mixed membership changes and sends operation separately from review policy', async () => {
+    const context = setup();
+    context.sent = [];
+    vm.runInContext("supervisorState.routes={employees:[{id:'E1',revision:'a',supervisorIds:['S1','S2'],mode:'required',requiredSupervisorIds:['S1']},{id:'E2',revision:'b',supervisorIds:['S2'],mode:'any'},{id:'S1',name:'One'},{id:'S2',name:'Two'},{id:'S3',name:'<Three>'}]};spSave=async(op,body)=>sent.push(body)", context);
+    const values = { assignmentMode:['add'], reviewEmployeeIds:['E1','E2'],reviewSupervisorIds:['S3'],confirmReview:['on'],reason:['test'] };
+    context.FormData = class {
+        getAll(key) { return values[key] || []; }
+        has(key) { return key in values; }
+        *[Symbol.iterator]() { yield* Object.entries(values); }
+    };
+    const plan = () => context.spAssignmentPlan(new context.FormData(), true);
+    const result = plan();
+    assert.equal(result.changed, 2);
+    assert.deepEqual(result.rows.map(r => r.after.join(',')).join('/'), 'S1,S2,S3/S2,S3');
+    assert.match(context.spAssignmentPreview(result,true), /One（必審）/);
+    assert.match(context.spAssignmentPreview(result,true), /&lt;Three&gt;/);
+    const event = {target:{closest:()=>({dataset:{spForm:'reviewers/batch'}})},preventDefault(){}};
+    await context.handleDashboardSubmit(event);
+    assert.equal(context.sent[0].assignmentMode, 'add'); assert.equal(context.sent[0].revisions.E2,'b');
+    values.assignmentMode = ['remove']; values.reviewSupervisorIds = ['S1'];
+    assert.match(plan().error, /最後一位必審/);
+    values.reviewSupervisorIds = ['S2'];
+    assert.equal(plan().clearing, 1); assert.equal(plan().rows[0].auto, false); assert.equal(plan().rows[1].auto,true);
+    values.assignmentMode = ['replace']; values.reviewMode = ['required'];
+    assert.match(plan().error, /至少一位必審/);
+    values.requiredSupervisorIds = ['S2'];
+    await context.handleDashboardSubmit(event);
+    assert.equal(context.sent[1].assignmentMode, 'replace'); assert.equal(context.sent[1].mode,'required');
+    assert.equal(context.sent[1].requiredSupervisorIds[0],'S2');
+    values.assignmentMode = ['clear']; values.confirmClear = ['on'];
+    await context.handleDashboardSubmit(event);
+    assert.equal(context.sent[2].supervisorIds.length, 0); assert.equal(context.sent[2].mode, 'any');
+    assert.equal(context.sent[2].requiredSupervisorIds.length, 0);
+});
+
+test('assignment and review-only results search the full roster and page independently', () => {
+    const context = setup();
+    const employees = Array.from({length:32}, (_,i) => ({id:'E'+i, name:'Name'+i,department:i === 30 ? 'UniqueGroup':'A',supervisorIds:i === 30 ? ['E31'] : []}));
+    const data = { employees,reviewOnly:employees.map(e=>({employeeId:e.id, supervisorId:'E31'})) };
+    for (const kind of ['review','assignments','reviewOnly']) {
+        const first = context.spAssignmentTable(data,kind);
+        assert.equal((first.match(/<tr>/g)||[]).length,16);
+        assert.match(first,/第 1／3 頁/);
+        if (kind === 'reviewOnly') assert.match(first,/<details><summary>/);
+        const second = context.spAssignmentResults(data,kind,'',2);
+        assert.match(second,/第 2／3 頁/); assert.match(second,/E15 Name15/);
+        const filtered = context.spAssignmentResults(data,kind,'uniquegroup');
+        assert.match(filtered,/共 1 筆/); assert.match(filtered,/E30 Name30/);
+        assert.match(context.spAssignmentResults(data,kind,'name31'),/E30 Name30|共 32 筆/);
+        assert.match(context.spAssignmentResults(data,kind,'unmatched'),/沒有符合條件的資料/);
+    }
+});
 test('cross-session roster and assignment notifications retain unsaved batch selections and stale revisions', async () => {
     const context = setup();
     vm.runInContext("spRoot = () => ({}); spMessage = () => {}; supervisorState.dirty = true; supervisorState.assignments = { marker: 'original' };", context);
