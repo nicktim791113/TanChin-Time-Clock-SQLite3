@@ -14,7 +14,10 @@ if (testFiles.length === 0) {
   process.exit(1);
 }
 
-const result = spawnSync(require('electron'), ['--test', ...testFiles], {
+// On high-core Windows hosts, running every available worker at once can
+// interrupt Electron's test IPC and the loopback HTTP fixtures.
+const workerOptions = process.platform === 'win32' ? ['--test-concurrency=4'] : [];
+const result = spawnSync(require('electron'), ['--test', ...workerOptions, ...testFiles], {
   cwd: projectRoot,
   env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' },
   stdio: 'inherit',

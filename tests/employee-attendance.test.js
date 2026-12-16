@@ -177,6 +177,8 @@ test('attendance HTTP scopes to the session employee and authorized dates, and c
     const grants = db.getSupervisors();
     grants.saveAssignments({employeeId:'A002',supervisorIds:['A001'],reason:'Fixture proxy',
         revision:grants.assignmentsState().employees.find(item=>item.id==='A002').revision},audit);
+    reviewers.saveBatch({employeeIds:['A002'],supervisorId:'A001',confirmReview:true,reason:'Fixture proxy reviewer',
+        revisions:{A002:reviewers.state().employees.find(item=>item.id==='A002').revision}},audit);
     const submitted = {startDate:'2035-04-01',endDate:'2035-04-01',startTime:'08:20',endTime:'17:00',
         breakMinutes:40,breakSource:'automatic_lunch',reason:'Fixture automatic lunch'};
     assert.equal((await api('/employee/overtime/request',employee,{...submitted,breakMinutes:39})).status,400);

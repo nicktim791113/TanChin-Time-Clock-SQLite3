@@ -52,7 +52,7 @@ function spReviewPolicyLabel(employee) {
     const ids = spSupervisorIds(employee);
     const missing = (employee.requiredSupervisorIds || []).filter((id) => !ids.includes(id));
     if (missing.length) return `必審主管 ${missing.join('、')} 已停用，請重新指定後才能送新單`;
-    if (!ids.length) return '本人無法送件';
+    if (!ids.length) return '本人及主管均無法送出請假或加班';
     return employee.mode === 'required' ? '指定必審主管皆需核准' : '任一位核准即可';
 }
 function spAssignmentResults(data, kind, query = '', page = 1) {
@@ -128,10 +128,10 @@ function spRenderRoutes() {
 }
 function spTargets(meal = false) {
     const employees = supervisorState.data.employees;
-    const disabledIds = meal ? employees.filter((e) => !supervisorState.data.batchMeal.employees.find((m) => m.id === e.id)?.canChange).map((e) => e.id) : [];
+    const disabledIds = employees.filter(e => meal ? !supervisorState.data.batchMeal.employees.find(m => m.id === e.id)?.canChange : e.canSubmitRequest === false).map(e => e.id);
     return renderAdminPaperEmployeePicker(employees, '代辦員工', [], {
         selectedIds: [], disabledIds, maxSelection: 100,
-        notes: Object.fromEntries(disabledIds.map((id) => [id, '本日無法代登午餐']))
+        notes: Object.fromEntries(disabledIds.map((id) => [id, meal ? '本日無法代登午餐' : '無有效審核主管，請聯絡管理者']))
     });
 }
 function renderSupervisorAssignments() {
@@ -176,6 +176,33 @@ function spCategoryTitle(text) {
         return '<span class="sp-category-word sp-category-word-' + kind + '">' + word + '</span>';
     });
 }
+function spAutoApprovalIds(form) {
+    return [...form.querySelectorAll('[name="autoApproveEmployeeIds"]:checked')].map(input => input.value);
+}
+function spSyncProxyApproval(form, savedIds) {
+    if (!['leave', 'overtime'].includes(form?.dataset.spForm)) return;
+    const host = form.querySelector('[data-sp-auto-approval]');
+    if (!host) return;
+    const selected = new Set([...form.querySelectorAll('[name="employeeIds"]:checked')].map(input => input.value));
+    const checked = new Set(savedIds || spAutoApprovalIds(form));
+    const employees = supervisorState.data.employees.filter(e => selected.has(e.id));
+    host.hidden = !employees.length;
+    const nextStep = form.dataset.spForm === 'leave' ? '請假仍須管理部複核。' : '符合週六加班條件時仍須獨立複核。';
+    host.innerHTML = !employees.length ? '' : `<strong>主管審核方式</strong>
+        <p class="helper-text">未勾選者送交主管審核。${nextStep}</p>
+        <div class="sp-approval-list">${employees.map(employee => {
+            const person = `<strong>${spEscape(employee.id)} ${spEscape(employee.name)}</strong>`;
+            if (!spCanWrite() || !employee.canAutoApprove || employee.canSubmitRequest === false) {
+                return `<div>${person}<span>${spCanWrite() ? spEscape(employee.autoApproveHint || '送交主管審核') : '身分模擬無法核准'}</span></div>`;
+            }
+            return `<label>${person}<span><input type="checkbox" name="autoApproveEmployeeIds" value="${spEscape(employee.id)}"${checked.has(employee.id) ? ' checked' : ''}>自動通過主管審核</span></label>`;
+        }).join('')}</div>`;
+    spResetProxyConfirmation(form);
+}
+function spResetProxyConfirmation(form) {
+    if (form.elements.confirmApproval) form.elements.confirmApproval.checked = false;
+    if (form.dataset.spForm === 'overtime' && typeof cotResetForm === 'function') cotResetForm(form);
+}
 function spRequestForm() {
     const kind = supervisorState.kind, leave = kind === 'leave', date = supervisorState.date;
     const times = overtimeDefaultTimes(date) || { startTime: '17:30', endTime: '19:30' };
@@ -190,8 +217,9 @@ function spRequestForm() {
         ${leave ? `${renderLeaveDaysEditor({ batch: true, autoHours: true, externalTools: true, categoryKeywords: true, supervisorSteps: true })}<div data-sp-leave-meals></div>` : ''}
         ${spField(`${spCategoryLabel(kind)}事由（必填，至少 5 字元，空白不計）`, 'reason', 'text', '', 'minlength="5" maxlength="2000"')}
         ${typeof employeeReasonsMarkup === 'function' ? employeeReasonsMarkup('online') : ''}${spReasonField('proxyReason')}
+        <section class="sp-auto-approval" data-sp-auto-approval aria-label="主管審核方式" hidden></section>
         ${!leave && typeof cotFormPreviewHost === 'function' ? cotFormPreviewHost() : ''}
-        <label class="sp-confirm"><input type="checkbox" name="confirmApproval" required>確認替所有勾選員工共用時段，事由依各人填寫；多主管設定依各人審核規則送審，原單主管代辦流程保留</label>
+        <label class="sp-confirm"><input type="checkbox" name="confirmApproval" required>我已核對每位員工的時段、事由與審核方式，確認代為送件</label>
         <div class="inline-actions"><button class="primary-btn" type="submit" ${supervisorState.busy || !spCanWrite() ? 'disabled' : ''}>代送出${spCategoryLabel(kind)}申請</button>${spButton('reset-form', '重設表單')}</div>
     </form>`;
 }
@@ -312,8 +340,8 @@ function spAssignmentPlan(fields, review) {
         }
         const sameIds = (a, b) => a.length === b.length && a.every((s) => b.includes(s));
         const changed = !sameIds(before, after) || !sameIds(oldRequired, nextRequired) || (employee.mode || 'any') !== nextMode;
-        const auto = review && after.length <= 1 && nextMode === 'any';
-        return { employee, before, after, oldRequired, nextRequired, auto, changed };
+        const canOptIn = review && after.length > 0 && nextMode === 'any';
+        return { employee, before, after, oldRequired, nextRequired, canOptIn, changed };
     });
     const changed = rows.filter((row) => row.changed).length;
     const clearing = rows.filter((row) => row.before.length && !row.after.length).length;
@@ -325,15 +353,15 @@ function spAssignmentPreview(plan, review) {
     const message = error ? `<p class="sp-preview-notice">${spEscape(error)}</p>` : '';
     if (!rows) return message;
     const summary = showAfter ? `將變更 ${changed} 位 · 維持原設定 ${rows.length - changed} 位` : `已選 ${rows.length} 位員工`;
-    const auto = review && showAfter && !error && rows.some((r) => r.auto);
+    const canOptIn = review && showAfter && !error && rows.some((r) => r.canOptIn);
     return `<span>${summary}</span>${message}
-        ${auto ? '<p class="sp-preview-notice">代辦自動通過主管關時，請假仍須管理部複核，加班仍適用週六條件複核。</p>' : ''}
+        ${canOptIn ? '<p class="sp-preview-notice">代辦時預設送主管審核。勾選自動通過後，請假仍須管理部複核，加班仍適用週六條件複核。</p>' : ''}
         <div class="sp-table-scroll"><table class="sp-table"><thead><tr><th>員工</th><th>目前主管</th><th>變更後主管</th>${review ? '<th>授權主管代辦時</th>' : ''}</tr></thead>
         <tbody>${rows.map((r) => `<tr><td>${spEscape(r.employee.id)} ${spEscape(r.employee.name)}</td>
             <td data-label="目前主管">${spEscape(spSupervisorNames(r.before, staff, r.oldRequired))}</td>
             <td data-label="變更後主管">${!showAfter ? '待選擇' : !r.changed ? '不變' : spEscape(spSupervisorNames(r.after, staff, r.nextRequired))}
             ${review && showAfter && !r.after.length ? '<small class="sp-policy-label">本人將無法送件</small>' : ''}</td>
-            ${review ? `<td data-label="主管代辦時">${!showAfter || (error && changed) ? '－' : r.auto ? '自動通過主管關' : '須送主管審核'}</td>` : ''}</tr>`).join('')}</tbody></table></div>`;
+            ${review ? `<td data-label="主管代辦時">${!showAfter || (error && changed) ? '－' : !r.after.length ? '無法代送請假或加班' : r.canOptIn ? '兼任審核主管才可勾選自動通過' : '須人工審核'}</td>` : ''}</tr>`).join('')}</tbody></table></div>`;
 }
 function spSyncAssignment(form) {
     const review = form?.dataset.spForm === 'reviewers/batch';
@@ -343,7 +371,7 @@ function spSyncAssignment(form) {
         add: '保留每位員工原有的主管，只加入本次勾選的人。',
         remove: '只移除下方勾選的主管，保留其他人。',
         replace: '每位員工的名單都會改成下方勾選的主管，未勾選者將移除。',
-        clear: '清除所選員工的全部指定。' + (review ? '員工將無法自行申請請假或加班。' : '原主管將無法再代辦。')
+        clear: '清除所選員工的全部指定。' + (review ? '本人及代辦主管均無法送出請假或加班。' : '原主管將無法再代辦。')
     }[operation];
     form.querySelector('[data-sp-targets]').hidden = operation === 'clear';
     if (review) spSyncRequired(form, operation === 'replace');
@@ -401,8 +429,16 @@ renderDashboard = function renderDashboardWithSupervisor(dashboard) {
     if (identity !== supervisorState.identity) Object.assign(supervisorState, { identity, data: null, assignments: null, routes: null, month: spToday().slice(0, 7),
         date: spToday(), employeeId: '', recordEmployeeIds: null, assignmentId: '', kind: 'leave', proxyView: 'create', managementView: 'review', page: 1, form: '', loading: false, busy: false, dirty: false, error: '', sequence: supervisorState.sequence + 1 });
     const reasons = identity === supervisorState.identity && supervisorState.dirty && typeof captureEmployeeReasons === "function" ? captureEmployeeReasons(document.querySelector?.("[data-sp-form]")) : null;
+    const draft = reasons && document.querySelector('[data-sp-auto-approval]')?.closest('form');
+    const savedIds = draft && spAutoApprovalIds(draft);
     const result = spPreviousRender(dashboard);
-    if (reasons) restoreEmployeeReasons(document.querySelector("[data-sp-form]"), reasons);
+    if (reasons) {
+        const form = document.querySelector('[data-sp-form]');
+        if (!draft || draft.dataset.spForm === form?.dataset.spForm) {
+            restoreEmployeeReasons(form, reasons);
+            if (draft) spSyncProxyApproval(form, savedIds);
+        }
+    }
     if (timing) {
         const form = document.querySelector(selector);
         restoreOvertimeTiming(form, timing);
@@ -447,6 +483,7 @@ handleDashboardClick = async function handleSupervisorClick(event) {
         if (before !== after) {
             supervisorState.dirty = true;
             spSyncAssignment(button.closest('[data-sp-form]'));
+            spSyncProxyApproval(button.closest('[data-sp-form]'));
             spLoadLeaveMeals(button.closest('[data-sp-form]')).catch(() => {});
         }
         return;
@@ -538,6 +575,8 @@ handleDashboardChange = async function handleSupervisorChange(event) {
         spSyncOvertime(target.closest('[data-sp-form="overtime"]'), target);
         if (supervisorState.busy) return;
         if (target.matches('[data-paper-employee-checkbox]')) await spPreviousChange(event);
+        if (target.name === 'employeeIds') spSyncProxyApproval(target.closest('[data-sp-form]'));
+        if (target.name === 'autoApproveEmployeeIds') spResetProxyConfirmation(target.closest('[data-sp-form]'));
         if (target.matches('[data-sp-mode], [name="reviewMode"], [data-paper-employee-checkbox]')) spSyncAssignment(target.closest('[data-sp-form]'));
         if (target.matches('[data-leave-meal-choice]')) leaveMealState(target.closest('[data-sp-form]')).selected[target.dataset.leaveMealChoice] = target.checked;
         else spLoadLeaveMeals(target.closest('[data-sp-form]')).catch(() => {});
@@ -553,11 +592,24 @@ async function spSave(operation, body) {
     try {
         const result = await requestJson(managing ? `/api/browser/supervisors/${operation}` : `/api/browser/employee/supervisor/${operation}`, { auth: true, method: 'POST', body });
         if (identity !== supervisorState.identity) return;
-        supervisorState.busy = false; supervisorState.dirty = false; supervisorState.form = '';
+        supervisorState.dirty = false; supervisorState.form = '';
+        let countsStale = false;
+        if (['leave', 'overtime', 'leave/withdraw'].includes(operation)) {
+            // Own-session events are ignored while saving. Refresh the review counts
+            // and cached calendars before releasing the form for the next request.
+            if (typeof cotInvalidateInbox === 'function') cotInvalidateInbox();
+            try { await reloadDashboard('', 'info', { background: true }); }
+            catch { countsStale = true; }
+            if (identity !== supervisorState.identity) return;
+        }
+        supervisorState.busy = false;
         if (operation === 'reviewers/batch' && state.dashboard?.datasets?.leave) {
             state.dashboard.datasets.leave.approvalRoutes = result.routes.employees.flatMap((e) => e.supervisorIds.map((id) => ({ employee_id: e.id, supervisor_id: id })));
         }
-        if (await spLoad()) spMessage(result.message, 'success');
+        if (await spLoad()) {
+            if (countsStale) spMessage(result.message + ' 待審數更新失敗，請重新整理工作台，無需重送。', 'info');
+            else spMessage(result.message, 'success');
+        }
     } finally {
         if (identity === supervisorState.identity) { supervisorState.busy = false; controls.forEach(([input, disabled]) => { if (input.isConnected) input.disabled = disabled; }); }
     }
@@ -590,7 +642,10 @@ handleDashboardSubmit = async function handleSupervisorSubmit(event) {
         }
         if (operation === 'meals') { body.date = supervisorState.date; body.eating = body.eating === 'true'; body.version = supervisorState.data.meals.days.find((d) => d.date === body.date).version; }
         else if (operation === 'leave/withdraw') body.updatedAt = Number(body.updatedAt);
-        else body.confirmApproval = fields.has('confirmApproval');
+        else {
+            body.confirmApproval = fields.has('confirmApproval');
+            body.autoApproveEmployeeIds = fields.getAll('autoApproveEmployeeIds');
+        }
     }
     try {
         let reasonSnapshot;
@@ -637,6 +692,14 @@ handleDashboardSubmit = async function handleSupervisorSubmit(event) {
             }
         }
         if (reasonSnapshot && employeeReasonsSnapshot(form) !== reasonSnapshot) throw new Error('事由或代辦對象已變更，請重新確認後送出。');
+        if (operation === 'leave' || operation === 'overtime') {
+            const current = new FormData(form);
+            if (!body.confirmApproval || !current.has('confirmApproval') ||
+                JSON.stringify(current.getAll('autoApproveEmployeeIds')) !== JSON.stringify(body.autoApproveEmployeeIds) ||
+                JSON.stringify(current.getAll('employeeIds')) !== JSON.stringify(body.employeeIds)) {
+                throw new Error('請重新核對代辦員工與審核方式，勾選確認後再送出。');
+            }
+        }
         await spSave(operation === 'meals' ? 'meals/choice' : operation, body);
     } catch (error) { if (operation === 'overtime' && typeof cotResetForm === 'function') cotResetForm(form); spMessage(error.message); if (operation === 'leave') spLoadLeaveMeals(form, true).catch(() => {}); }
 };

@@ -9345,6 +9345,28 @@ function renderLeaveTypeOptions(leaveTypes = [], selectedId = "") {
         .join("");
 }
 
+function requestReviewSubmitter(row = {}) {
+    const proxy = (row.applicantRole || row.applicant_role) === 'supervisor_proxy' || String(row.approval_mode || '').startsWith('supervisor_proxy');
+    const employeeId = row.employeeId || row.employee_id || '';
+    const id = row.applicantId || row.applicant_id || (!proxy ? employeeId : '');
+    const name = row.applicantName || (id === employeeId ? row.employeeName || '' : '');
+    return { id, name, label: proxy ? '代辦人' : '申請人' };
+}
+function requestReviewSubmitterText(row) {
+    const person = requestReviewSubmitter(row);
+    return `${person.label}：${person.name || (person.id ? '姓名未記錄' : '未記錄')} ${person.id}`.trim();
+}
+function requestReviewSubmitterAttributes(row) {
+    return `data-review-submitter-id="${escapeHtml(requestReviewSubmitter(row).id)}"`;
+}
+function confirmRequestReviewApproval(kind, source) {
+    const id = source?.dataset ? source.dataset.reviewSubmitterId : requestReviewSubmitter(source).id;
+    if (id && id === state.dashboard?.user?.id) return true;
+    const identity = JSON.stringify([state.token, state.dashboard?.role, state.dashboard?.user?.id, Boolean(state.dashboard?.impersonation?.active)]);
+    return window.confirm(`此${kind === 'leave' ? '請假' : '加班'}不是由您申請，確認要由您核准嗎?`) &&
+        identity === JSON.stringify([state.token, state.dashboard?.role, state.dashboard?.user?.id, Boolean(state.dashboard?.impersonation?.active)]);
+}
+
 function renderEmployeeLeaveRequestRows(requests = [], { showEmployee = false, reviewMode = "", allowPaperManage = false } = {}) {
     if (!requests.length) return renderEmptyState("目前沒有請假資料。");
     return `
@@ -9367,7 +9389,7 @@ function renderEmployeeLeaveRequestRows(requests = [], { showEmployee = false, r
                     ${requests.map((request) => `
                         <tr>
                             ${showEmployee ? `<td>${escapeHtml(`${request.employeeId || "-"} / ${request.employeeName || "-"}`)}</td>` : ""}
-                            <td>${escapeHtml(request.leaveTypeName || "-")}</td>
+                            <td>${escapeHtml(request.leaveTypeName || "-")}<br><small>${escapeHtml(requestReviewSubmitterText(request))}</small></td>
                             <td>${escapeHtml(request.startText || "-")}</td>
                             <td>${escapeHtml(request.endText || "-")}</td>
                             <td>${escapeHtml(request.duration_hours ?? "-")}${typeof renderLeaveDaysSummary === "function" ? renderLeaveDaysSummary(request) : ""}</td>
@@ -9381,7 +9403,7 @@ function renderEmployeeLeaveRequestRows(requests = [], { showEmployee = false, r
                                     ` : ""}
                                     <div class="table-actions">
                                     ${reviewMode === "supervisor" ? `
-                                        <button class="mini-btn" type="button" data-action="leave-supervisor-decision" data-id="${escapeHtml(request.id)}" data-decision="approved">核准</button>
+                                        <button class="mini-btn" type="button" data-action="leave-supervisor-decision" ${requestReviewSubmitterAttributes(request)} data-id="${escapeHtml(request.id)}" data-decision="approved">核准</button>
                                         <button class="mini-btn" type="button" data-action="leave-supervisor-decision" data-id="${escapeHtml(request.id)}" data-decision="rejected">駁回</button>
                                     ` : ""}
                                     ${reviewMode === "admin" ? `
@@ -10975,6 +10997,7 @@ handleDashboardClick = async function handleDashboardClickLeaveOverride(event) {
 
         if (action === "leave-supervisor-decision") {
             const decision = actionTarget.dataset.decision === "approved" ? "approved" : "rejected";
+            if (decision === "approved" && !confirmRequestReviewApproval("leave", actionTarget)) return;
             const comment = actionTarget.closest(".review-action-stack")?.querySelector("[data-leave-review-comment]")?.value?.trim() || "";
             const result = await requestJson("/api/browser/employee/leave/supervisor-decision", {
                 method: "POST",
@@ -11045,6 +11068,7 @@ function renderOvertimeEmployeeOptions(employees = [], selectedId = "") {
 }
 
 function renderOvertimeRequestRows(requests = [], { showEmployee = false, showApplicant = false, reviewMode = "", allowWithdraw = true, allowPaperManage = false } = {}) {
+    showApplicant = showApplicant || Boolean(reviewMode);
     allowPaperManage = allowPaperManage && !state.dashboard?.impersonation?.active;
     if (!requests.length) return renderEmptyState("目前沒有加班申請資料。");
     return `
@@ -11067,7 +11091,7 @@ function renderOvertimeRequestRows(requests = [], { showEmployee = false, showAp
                     ${requests.map((request) => `
                         <tr>
                             ${showEmployee ? `<td>${escapeHtml(`${request.employeeId || "-"} / ${request.employeeName || "-"}`)}</td>` : ""}
-                            ${showApplicant ? `<td>${escapeHtml(`${request.applicantId || "-"} / ${request.applicantName || "-"}`)}</td>` : ""}
+                            ${showApplicant ? `<td>${escapeHtml(requestReviewSubmitterText(request))}</td>` : ""}
                             <td>${escapeHtml(request.startText || "-")}</td>
                             <td>${escapeHtml(request.endText || "-")}</td>
                             <td>${escapeHtml(request.duration_hours ?? "-")}</td>
@@ -11081,7 +11105,7 @@ function renderOvertimeRequestRows(requests = [], { showEmployee = false, showAp
                                     ` : ""}
                                     <div class="table-actions">
                                         ${reviewMode === "supervisor" ? `
-                                            <button class="mini-btn" type="button" data-action="overtime-supervisor-decision" data-id="${escapeHtml(request.id)}" data-decision="approved">核准</button>
+                                            <button class="mini-btn" type="button" data-action="overtime-supervisor-decision" ${requestReviewSubmitterAttributes(request)} data-id="${escapeHtml(request.id)}" data-decision="approved">核准</button>
                                             <button class="mini-btn" type="button" data-action="overtime-supervisor-decision" data-id="${escapeHtml(request.id)}" data-decision="rejected">駁回</button>
                                         ` : ""}
                                         ${!reviewMode && allowWithdraw && ["pending_supervisor", "pending_additional"].includes(request.status) ? `
@@ -11634,6 +11658,7 @@ handleDashboardClick = async function handleDashboardClickOvertimeOverride(event
 
         if (action === "overtime-supervisor-decision") {
             const decision = actionTarget.dataset.decision === "approved" ? "approved" : "rejected";
+            if (decision === "approved" && !confirmRequestReviewApproval("overtime", actionTarget)) return;
             const comment = actionTarget.closest(".review-action-stack")?.querySelector("[data-overtime-review-comment]")?.value?.trim() || "";
             const result = await requestJson("/api/browser/employee/overtime/supervisor-decision", {
                 method: "POST",

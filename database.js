@@ -1343,11 +1343,12 @@ const updateLeaveRequestSupervisorDecision = ({ requestId, decision, comment, de
         );
         run(
             `UPDATE leave_approval_steps
-             SET status = ?, comment = ?, decided_at = ?
+             SET status = ?, comment = ?, decided_at = ?, reviewer_id = COALESCE(?, reviewer_id)
              WHERE request_id = ? AND reviewer_role = 'supervisor'`,
             decision,
             comment || '',
             decision === 'pending' ? null : decidedAt,
+            decision === 'pending' ? null : reviewerId || null,
             requestId
         );
         run(

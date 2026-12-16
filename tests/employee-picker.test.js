@@ -149,6 +149,39 @@ test('select visible skips unavailable and hidden staff, clear covers hidden sel
     assert.equal(batch.count.textContent, '已選 100 位 / 顯示 105 位');
 });
 
+test('proxy approvals are explicit, employee-specific and separate from confirmation on both forms', () => {
+    const context = setup();
+    vm.runInContext(`supervisorState.data = {employees:[
+        {id:'E1',name:'<One>',canAutoApprove:true},
+        {id:'E2',name:'Two',canAutoApprove:false,autoApproveHint:'指定必審'},
+        {id:'E3',name:'Three',canSubmitRequest:false},
+        {id:'E4',name:'Four',canAutoApprove:false,autoApproveHint:'無審核權'}
+    ]}`, context);
+    assert.match(context.spTargets(), /value="E3" data-paper-employee-checkbox  disabled/);
+    for (const kind of ['leave', 'overtime']) {
+        const host = {}, confirmApproval = {checked:true};
+        let selected = ['E1','E2','E4'];
+        const form = {dataset:{spForm:kind}, elements:{confirmApproval}, querySelector:()=>host,
+            querySelectorAll: selector => (selector.includes('employeeIds') ? selected : []).map(value => ({value}))};
+        context.spSyncProxyApproval(form);
+        assert.equal(confirmApproval.checked, false);
+        assert.equal(host.hidden, false);
+        assert.match(host.innerHTML, /&lt;One&gt;/);
+        assert.equal((host.innerHTML.match(/type="checkbox"/g) || []).length, 1);
+        assert.match(host.innerHTML, /指定必審/);
+        assert.match(host.innerHTML, /無審核權/);
+        assert.match(host.innerHTML, kind === 'leave' ? /管理部複核/ : /週六.*獨立複核/);
+        assert.doesNotMatch(host.innerHTML, / checked/);
+        context.spSyncProxyApproval(form, ['E1','E2']);
+        assert.match(host.innerHTML, /value="E1" checked/);
+        assert.doesNotMatch(host.innerHTML, /value="E2"/);
+        selected = [];
+        context.spSyncProxyApproval(form, ['E1']);
+        assert.equal(host.hidden, true);
+        assert.equal(host.innerHTML, '');
+    }
+});
+
 test('proxy leave and overtime forms appear immediately; meal and assignment pickers retain eligibility and contracts', () => {
     const context = setup();
     vm.runInContext(`Object.assign(supervisorState, { employeeId: 'E1', date: '2026-10-05', month: '2026-10', form: '', proxyView: 'create',
@@ -270,7 +303,9 @@ test('review preview matches mixed membership changes and sends operation separa
     values.assignmentMode = ['remove']; values.reviewSupervisorIds = ['S1'];
     assert.match(plan().error, /最後一位必審/);
     values.reviewSupervisorIds = ['S2'];
-    assert.equal(plan().clearing, 1); assert.equal(plan().rows[0].auto, false); assert.equal(plan().rows[1].auto,true);
+    assert.equal(plan().clearing, 1); assert.equal(plan().rows[0].canOptIn, false); assert.equal(plan().rows[1].canOptIn, false);
+    assert.equal(result.rows[1].canOptIn, true);
+    assert.match(context.spAssignmentPreview(plan(), true), /無法代送請假或加班/);
     values.assignmentMode = ['replace']; values.reviewMode = ['required'];
     assert.match(plan().error, /至少一位必審/);
     values.requiredSupervisorIds = ['S2'];

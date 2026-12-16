@@ -11,6 +11,7 @@ test('all four batch entry points persist individual reasons and reject invalid 
     t.after(async () => { sql.close(); await fixture.close(); });
     db.setSetting('browserSecuritySettings', { deviceBindingEnabled:false });
     db.setSetting('developerImpersonationEnabled', true);
+    db.saveLeaveApprovalRoutes([{department:'*',supervisor_id:'A001',enabled:true}]);
     const grants = db.getSupervisors();
     for (const employeeId of ['E001','A002']) grants.saveAssignments({
         employeeId, supervisorIds:['A001'], reason:'Fixture authorization',

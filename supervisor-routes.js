@@ -79,6 +79,18 @@ function attachSupervisorRoutes(server, context) {
         }
         if (!readOnly && !store().assignedEmployees(request.browserSession.employeeId).length) fail('目前沒有指定代辦員工。', 403);
     }
+    function autoApprovalFor(employeeId, actorId, staff) {
+        const policy = db.getReviewSupervisors().policy(employeeId);
+        const valid = policy.supervisorIds.length > 0 && policy.supervisorIds.every(id => staff.has(id) && id !== employeeId) &&
+            ['any','required'].includes(policy.mode) &&
+            (policy.mode === 'any' ? policy.requiredSupervisorIds.length === 0 :
+                policy.requiredSupervisorIds.length > 0 && policy.requiredSupervisorIds.every(id => policy.supervisorIds.includes(id)));
+        const canAutoApprove = valid && policy.mode === 'any' && policy.supervisorIds.includes(actorId);
+        return { policy, valid, canAutoApprove, autoApproveHint: !valid ? '尚未設定有效審核主管，請聯絡管理者。' :
+            policy.mode === 'required' ? '指定必審模式須由審核主管人工處理。' :
+            !policy.supervisorIds.includes(actorId) ? '你不是此員工的審核主管，送出後等待主管審核。' :
+            '可主動勾選自動通過第一關；未勾選則送交主管審核。' };
+    }
     function targetFor(request, employeeId, readOnly = false) {
         requireSupervisor(request, readOnly);
         const target = store().assignedEmployees(request.browserSession.employeeId).find((e) => e.id === employeeId);
@@ -100,7 +112,11 @@ function attachSupervisorRoutes(server, context) {
         requireSupervisor(request, true);
         const canWrite = !isSupervisorSimulation(request.browserSession);
         const range = monthRange(request.query.month);
-        const employees = store().assignedEmployees(request.browserSession.employeeId);
+        const staff = new Set(db.loadEmployees().map(employee => employee.id));
+        const employees = store().assignedEmployees(request.browserSession.employeeId).map(employee => {
+            const { canAutoApprove, autoApproveHint, valid } = autoApprovalFor(employee.id, request.browserSession.employeeId, staff);
+            return { ...employee, canAutoApprove, autoApproveHint, canSubmitRequest: valid };
+        });
         const explicitIds = Object.hasOwn(request.query, 'employeeIds');
         if (explicitIds && request.query.employeeId !== undefined) fail('請勿同時指定 employeeIds 與 employeeId。');
         const selection = explicitIds ? request.query.employeeIds : request.query.employeeId ?? employees[0]?.id ?? '';
@@ -158,7 +174,10 @@ function attachSupervisorRoutes(server, context) {
             const targets = targetsFor(request, body);
             const reason = proxyReason(body.proxyReason);
             const requestReasons = employeeRequestReasons(kind, body, targets.map(target => target.id));
-            if (body.confirmApproval !== true) fail('請確認主管代申請並核准。');
+            if (body.confirmApproval !== true) fail('請確認主管代申請送件。');
+            const autoIds = body.autoApproveEmployeeIds === undefined ? [] : body.autoApproveEmployeeIds;
+            if (!Array.isArray(autoIds) || autoIds.some(id => typeof id !== 'string' || !targets.some(target => target.id === id)) ||
+                new Set(autoIds).size !== autoIds.length) fail('自動審核名單必須是本次已選員工且不可重複。');
             const period = requestPeriod(body, kind);
             const type = kind === 'leave' ? db.loadLeaveTypes().find((row) => row.id === body.leaveTypeId && row.enabled) : null;
             if (kind === 'leave' && !type) fail('請選擇有效假別。');
@@ -169,25 +188,33 @@ function attachSupervisorRoutes(server, context) {
                 applicant_id: actorId, applicant_role: 'supervisor_proxy', proxy_reason: reason, ...period,
                 ...(kind === 'overtime' ? { conditional_review_fingerprint: body.conditionalReviewFingerprints?.[target.id] } : {}),
                 reason: requestReasons.get(target.id),
-                status: kind === 'leave' ? 'pending_admin' : 'approved', supervisor_id: actorId,
-                supervisor_decision: 'approved', supervisor_comment: `指定主管代申請並核准：${reason}`, supervisor_decided_at: now,
-                approval_mode: kind === 'leave' ? 'supervisor_proxy' : 'supervisor_proxy_auto_approved', created_at: now, updated_at: now,
+                status: 'pending_supervisor', supervisor_id: null,
+                supervisor_decision: null, supervisor_comment: null, supervisor_decided_at: null,
+                approval_mode: 'supervisor_proxy', created_at: now, updated_at: now,
                 ...(type ? { leave_type_id: type.id, daily_hours: period.daily_hours ?? body.dailyHours,
                     explicit_duration_hours: period.date_selection_mode === 'explicit_dates' ? period.duration_hours : body.durationHours || '' } : {}) }));
-            records.forEach((record) => {
-                const policy = db.getReviewSupervisors().policy(record.employee_id);
-                if (policy.supervisorIds.length > 1 || policy.mode === 'required') Object.assign(record, {
-                    status: 'pending_supervisor', supervisor_id: policy.supervisorId, supervisor_decision: null,
-                    supervisor_comment: null, supervisor_decided_at: null, approval_mode: 'supervisor_proxy', review_policy: policy
-                });
-            });
             store().transaction(() => {
+                const staff = new Set(db.loadEmployees().map(employee => employee.id));
                 const overlap = kind === 'leave' ? db.hasOverlappingLeaveRequest : db.hasOverlappingOvertimeRequest;
                 targets.forEach((target) => targetFor(request, target.id));
+                records.forEach(record => {
+                    const eligibility = autoApprovalFor(record.employee_id, actorId, staff);
+                    if (!eligibility.valid) fail(record.employee_id + ' 尚未設定有效審核主管，整批未建立。', 409);
+                    if (autoIds.includes(record.employee_id) && !eligibility.canAutoApprove) fail(record.employee_id + ' 不符合自動審核資格，整批未建立。', 403);
+                    Object.assign(record, { status: 'pending_supervisor', supervisor_id: eligibility.policy.supervisorId,
+                        supervisor_decision: null, supervisor_comment: null, supervisor_decided_at: null,
+                        approval_mode: 'supervisor_proxy', review_policy: eligibility.policy });
+                });
                 const conflicts = targets.filter((target) => overlap(target.id, period.start_at, period.end_at, '', kind === 'leave' ? period : undefined));
                 if (conflicts.length) fail(`${conflicts.map((e) => `${e.id} ${e.name}`).join('、')} 這段時間已有待審或已核准的申請；整批未建立。`, 409);
                 records.forEach((record, index) => {
                     (kind === 'leave' ? db.createLeaveRequest : db.createOvertimeRequest)(record);
+                    if (autoIds.includes(record.employee_id)) {
+                        const comment = '主管代辦時主動勾選自動通過第一關：' + reason;
+                        (kind === 'leave' ? db.updateLeaveRequestSupervisorDecision : db.updateOvertimeRequestSupervisorDecision)({
+                            requestId: record.id, reviewerId: actorId, decision: 'approved', comment, decidedAt: now
+                        });
+                    }
                     if (kind === 'leave' && body.mealOptOuts !== undefined) {
                         if (!Array.isArray(body.mealOptOuts) || body.mealOptOuts.some((item) => !item || !targets.some((target) => target.id === item.employeeId))) fail('不用餐對象必須是本次授權代辦的員工。', 403);
                         db.getMeals().applyLeaveMealOptOut({ employeeIds: [record.employee_id], periods: getLeaveDateSegments(period),
@@ -197,8 +224,8 @@ function attachSupervisorRoutes(server, context) {
                     const target = targets[index];
                     const savedRecord = kind === 'leave' ? db.getLeaveRequestById(record.id) : db.getOvertimeRequestById(record.id);
                     db.addAuditLog(auditEntry(request, { action: 'supervisor_proxy_create', target_type: `${kind}_request`, target_id: record.id,
-                        summary: `指定主管代 ${target.id} ${target.name} 申請${kind === 'leave' ? '請假' : '加班'}（${savedRecord.status === 'pending_supervisor' ? '依多主管規則送審' : savedRecord.status === 'pending_admin' ? '送管理部終審' : savedRecord.status === 'pending_additional' ? '待額外複核' : '已核准'}）：${reason}`,
-                        after_data: { ...savedRecord, batchId, batchSize: targets.length } }));
+                        summary: `指定主管代 ${target.id} ${target.name} 申請${kind === 'leave' ? '請假' : '加班'}（${savedRecord.status === 'pending_supervisor' ? '待主管審核' : savedRecord.status === 'pending_admin' ? '送管理部終審' : savedRecord.status === 'pending_additional' ? '待額外複核' : '已核准'}）：${reason}`,
+                        after_data: { ...savedRecord, autoApproveRequested: autoIds.includes(record.employee_id), batchId, batchSize: targets.length } }));
                 });
             });
             notify(request, kind === 'leave' ? 'leaveRequests' : 'overtimeRequests');

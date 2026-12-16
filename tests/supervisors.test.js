@@ -100,6 +100,8 @@ test('explicit supervisor APIs enforce multiple supervisors, scope, final review
         const result = await request('/employee/supervisor/leave', leaveBody, second.token);
         assert.equal(result.status, 200);
         leaveId = result.requestId;
+        assert.equal(db.getLeaveRequestById(leaveId).status, 'pending_supervisor');
+        assert.equal((await request('/employee/leave/supervisor-decision', { requestId:leaveId,decision:'approved' }, supervisor.token)).status,200);
         const row = db.getLeaveRequestById(leaveId);
         assert.equal(row.status, 'pending_admin');
         assert.equal(row.applicant_id, 'A002');
@@ -107,7 +109,7 @@ test('explicit supervisor APIs enforce multiple supervisors, scope, final review
         assert.equal(row.proxy_reason, leaveBody.proxyReason);
         const steps = inspection.prepare('SELECT * FROM leave_approval_steps WHERE request_id = ? ORDER BY step_order').all(leaveId);
         assert.deepEqual(steps.map((s) => s.status), ['approved', 'pending']);
-        assert.equal(steps[0].reviewer_id, 'A002');
+        assert.equal(steps[0].reviewer_id, 'A001');
         assert.equal((await request('/employee/supervisor/leave', leaveBody, supervisor.token)).status, 409);
         const audit = db.queryAuditLogs({ limit: 200 }).find((log) => log.target_id === leaveId && log.action === 'supervisor_proxy_create');
         assert.equal(audit.actor_id, 'A002');
@@ -171,8 +173,8 @@ test('explicit supervisor APIs enforce multiple supervisors, scope, final review
         assert.equal(db.queryOvertimeRequests({ employeeId: 'E001' })[0].status, 'pending_supervisor');
         const proxy = await request('/employee/supervisor/overtime', { ...leaveBody, startDate: '2026-10-14', endDate: '2026-10-14', startTime: '18:00', endTime: '20:00', durationHours: 2 }, second.token);
         assert.equal(proxy.status, 200);
-        assert.equal(db.getOvertimeRequestById(proxy.requestId).status, 'approved');
-        assert.equal(db.getOvertimeRequestById(proxy.requestId).supervisor_id, 'A002');
+        assert.equal(db.getOvertimeRequestById(proxy.requestId).status, 'pending_supervisor');
+        assert.equal(db.getOvertimeRequestById(proxy.requestId).supervisor_id, 'A001');
         assert.equal(db.getOvertimeRequestById(proxy.requestId).proxy_reason, leaveBody.proxyReason);
     });
     await t.test('meal proxy stays deadline-bound, scoped and same-row; no organization counts or supplier lists leak', async () => {

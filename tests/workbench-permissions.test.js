@@ -14,6 +14,7 @@ test('batch proxy, shared routes and individual browser punching preserve scope 
     db.setSetting('browserSecuritySettings', { deviceBindingEnabled: false, gpsRequiredOnPunch: false });
     const roster = Array.from({ length: 10 }, (_, i) => ({ id: `B${String(i).padStart(2, '0')}`, name: `Batch Employee ${i}`, card: `batch-${i}`, department: 'Other' }));
     db.saveEmployees([...db.loadEmployees(), ...roster]);
+    db.saveLeaveApprovalRoutes([{department:'*',supervisor_id:'A001',enabled:true}]);
     const assigned = db.getSupervisors();
     roster.forEach((e) => assigned.saveAssignments({ employeeId: e.id, supervisorIds: ['A001'], reason: 'test scope',
         revision: assigned.assignmentsState().employees.find((row) => row.id === e.id).revision }, (entry) => ({ ...entry, actor_id: 'system' })));
@@ -36,7 +37,7 @@ test('batch proxy, shared routes and individual browser punching preserve scope 
     const body = { employeeIds: targets, startDate: '2026-10-20', endDate: '2026-10-20', startTime: '18:00', endTime: '20:00',
         durationHours: 2, reason: 'Same plan', proxyReason: 'Requested assistance', confirmApproval: true };
     const leaveTypeId = db.loadLeaveTypes().find((type) => type.enabled).id;
-    const post = (kind, data = body) => request(`/employee/supervisor/${kind}`, data, supervisor.token);
+    const post = (kind, data = body) => request(`/employee/supervisor/${kind}`, { ...data, ...(kind === 'leave' || kind === 'overtime' ? {autoApproveEmployeeIds:data.employeeIds} : {}) }, supervisor.token);
     const count = (kind) => sql.prepare(`SELECT COUNT(*) AS n FROM ${kind}_requests`).get().n;
 
     await t.test('eight selected employees get independent approved overtime records and attributable batch audit', async () => {

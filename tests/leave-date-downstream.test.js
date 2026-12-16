@@ -40,6 +40,7 @@ test('employee, management and delegated calendars plus meal warnings use select
     const fixture = await startFixture(), { db } = fixture;
     t.after(() => fixture.close());
     db.setSetting('browserSecuritySettings', { deviceBindingEnabled: false, gpsRequiredOnPunch: false });
+    db.saveLeaveApprovalRoutes([{department:'*',supervisor_id:'A001',enabled:true}]);
     const api = async (route, token, body) => {
         const response = await fetch(fixture.url + '/api/browser' + route, { method: body ? 'POST' : 'GET',
             headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
@@ -99,7 +100,7 @@ test('employee, management and delegated calendars plus meal warnings use select
 
     const proxyBody = { employeeIds: ['E001', 'A002'], leaveTypeId, startDate: '2026-10-22', startTime: '08:00', endDate: '2026-10-26', endTime: '17:00',
         dateSelectionMode: 'explicit_dates', dailyHours: [{ date: '2026-10-22', hours: 8 }, { date: '2026-10-26', hours: 8 }],
-        durationHours: 999, reason: 'Two working dates', proxyReason: 'Employee requested assistance', confirmApproval: true };
+        durationHours: 999, reason: 'Two working dates', proxyReason: 'Employee requested assistance', confirmApproval: true, autoApproveEmployeeIds:['E001','A002'] };
     const batch = await api('/employee/supervisor/leave', supervisor.token, proxyBody);
     assert.equal(batch.status, 200, batch.error);
     assert.equal(batch.createdCount, 2);
@@ -111,7 +112,7 @@ test('employee, management and delegated calendars plus meal warnings use select
         assert.equal(row.date_selection_mode, 'explicit_dates');
         assert.deepEqual(db.getLeaveEntitlements().charges(id), proxyBody.dailyHours);
     });
-    const excludedDate = await api('/employee/supervisor/leave', supervisor.token, { ...proxyBody, employeeIds: ['E001'],
+    const excludedDate = await api('/employee/supervisor/leave', supervisor.token, { ...proxyBody, employeeIds: ['E001'], autoApproveEmployeeIds:['E001'],
         startDate: '2026-10-24', endDate: '2026-10-24', dailyHours: [{ date: '2026-10-24', hours: 8 }] });
     assert.equal(excludedDate.status, 200, excludedDate.error);
     const before = db.countLeaveRequests();

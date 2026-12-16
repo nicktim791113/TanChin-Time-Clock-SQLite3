@@ -114,7 +114,7 @@ test('conditional overtime HTTP enforces independent review, scopes, preview ack
 
     await t.test('proxy and paper cannot bypass independent review',async()=>{
         for (const [date,leaveDate,route,token,extras] of [
-            ['2026-11-21','2026-11-16','/employee/supervisor/overtime',manager,{proxyReason:'Fixture proxy',confirmApproval:true}],
+            ['2026-11-21','2026-11-16','/employee/supervisor/overtime',manager,{proxyReason:'Fixture proxy',confirmApproval:true,autoApproveEmployeeIds:['E001']}],
             ['2026-11-28','2026-11-23','/admin/overtime/paper-approved',admin,{paperNo:'QA-only',approvedBy:'Fixture manager'}]
         ]) {
             leave('leave-'+date,leaveDate);
@@ -294,5 +294,32 @@ test('conditional overtime HTTP enforces independent review, scopes, preview ack
         assert.equal((await api(route, employee)).queue.totalCount, 0);
         assert.equal((await api(route, extra)).queue.totalCount, 1);
         assert.equal((await api(route, admin)).status, 403);
+    });
+    await t.test('an opted-in proxy who is also the Saturday primary must yield the second decision to the backup', async () => {
+        const reviewers = db.getReviewSupervisors();
+        reviewers.saveBatch({ employeeIds:['E001'], supervisorIds:['A001','A002'], mode:'any', requiredSupervisorIds:[],
+            confirmReview:true, reason:'Any designated supervisor may complete stage one',
+            revisions:{ E001:reviewers.state().employees.find(row=>row.id==='E001').revision } }, audit);
+        grants.saveAssignments({ employeeId:'E001', supervisorIds:['A001','A002'], reason:'Fixture primary can also proxy',
+            revision:grants.assignmentsState().employees.find(row=>row.id==='E001').revision }, audit);
+        leave('auto-primary-weekday', '2027-01-25');
+        const saturday = period('2027-01-30');
+        const checked = await api(base + '/preview', extra, saturday);
+        assert.equal(checked.previews[0].required, true);
+        const created = await api('/employee/supervisor/overtime', extra, {
+            ...saturday, confirmApproval:true, autoApproveEmployeeIds:['E001'], proxyReason:'Fixture proxy',
+            conditionalReviewFingerprints:{ E001:checked.previews[0].fingerprint }
+        });
+        assert.equal(created.status, 200, JSON.stringify(created));
+        const row = db.getOvertimeRequestById(created.requestId);
+        assert.equal(row.status, 'pending_additional');
+        assert.equal(db.getReviewWorkflow().state('overtime', row.id).reviewers.find(vote=>vote.id==='A002').decision, 'approved');
+        const pending = (await api(base+'/inbox',backup)).records.find(item=>item.id===row.id);
+        assert.equal(pending.additionalReview.canReview, true);
+        assert.deepEqual(pending.additionalReview.eligibleReviewerIds, ['D001']);
+        const review = {revision:pending.additionalReview.revision, decision:'approved', comment:'Independent backup review', confirm:true};
+        assert.equal((await api(base+'/'+row.id+'/decision',extra,review)).status,403);
+        assert.equal((await api(base+'/'+row.id+'/decision',backup,review)).status,200);
+        assert.equal(db.getOvertimeRequestById(row.id).status,'approved');
     });
 });

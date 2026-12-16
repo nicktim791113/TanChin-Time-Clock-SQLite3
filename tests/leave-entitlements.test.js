@@ -57,7 +57,7 @@ test('employee leave entitlements preserve history and enforce accounting, impor
         assert.equal((await request('/employee/leave/withdraw', { requestId: withdraw.id }, employee)).status, 200);
         assert.equal(balance().heldHours, 0);
         const grants = db.getSupervisors(); grants.saveAssignments({ employeeId: 'E001', supervisorIds: ['A001'], reason: 'Proxy assignment', revision: grants.assignmentsState().employees.find((e) => e.id === 'E001').revision }, audit);
-        const result = await request('/employee/supervisor/leave', { ...period, startDate: '2026-10-22', endDate: '2026-10-22', employeeIds: ['E001'], proxyReason: 'Assistance', confirmApproval: true }, supervisor);
+        const result = await request('/employee/supervisor/leave', { ...period, startDate: '2026-10-22', endDate: '2026-10-22', employeeIds: ['E001'], proxyReason: 'Assistance', confirmApproval: true, autoApproveEmployeeIds:['E001'] }, supervisor);
         assert.equal(result.status, 200); assert.equal(balance().heldHours, 8);
         assert.equal((await request('/admin/leave/final-decision', { requestId: result.requestId, decision: 'rejected' }, admin)).status, 200);
         assert.equal(balance().heldHours, 0);

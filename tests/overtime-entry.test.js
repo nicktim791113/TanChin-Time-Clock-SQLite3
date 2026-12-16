@@ -36,7 +36,7 @@ test('overtime self, proxy and review entry points enforce independent scopes an
     const period = (day) => ({ startDate: `2026-10-${day}`, endDate: `2026-10-${day}`, startTime: '18:00', endTime: '20:00', durationHours: 2, reason: 'Entry test' });
     const self = (body, token) => request('/employee/overtime/request', body, token);
     const proxy = (body, token) => request('/employee/supervisor/overtime', body, token);
-    const proxyBody = (day) => ({ ...period(day), employeeIds: ['E001'], proxyReason: 'Employee needs help', confirmApproval: true });
+    const proxyBody = (day) => ({ ...period(day), employeeIds: ['E001'], proxyReason: 'Employee needs help', confirmApproval: true, autoApproveEmployeeIds: ['E001'] });
     reviewer('E001', 'A001'); grant(['A001']);
     db.createOvertimeRequest({ id: 'legacy-proxy', employee_id: 'E001', applicant_id: 'A001', applicant_role: 'supervisor_proxy',
         start_at: Date.parse('2026-09-01T18:00:00+08:00'), end_at: Date.parse('2026-09-01T20:00:00+08:00'), duration_hours: 2,

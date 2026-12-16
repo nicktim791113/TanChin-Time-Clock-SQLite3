@@ -59,7 +59,7 @@ function rcForgetEmployeeNames(kind, current) {
 }
 function rcActions(kind, row, compactReview = false) {
     const actions = row.calendarActions || {};
-    const attrs = `data-id="${rcEscape(row.id)}"`;
+    const attrs = `data-id="${rcEscape(row.id)}" ${typeof requestReviewSubmitterAttributes === 'function' ? requestReviewSubmitterAttributes(row) : ''}`;
     const decision = (value, label) => `<button type="button" class="mini-btn" data-action="${kind}-${actions.review}-decision" ${attrs} data-decision="${value}">${label}</button>`;
     if (actions.review) {
         const input = `<input class="review-comment-input" type="text" data-${kind}-review-comment${compactReview ? ' aria-label="審核備註" placeholder="審核備註"' : ''}>`;
@@ -88,8 +88,8 @@ function rcExpandedEntries(kind, detail, showActions = true) {
     return `<div class="rc-entries">${detail.records.map((row) => `<article class="rc-entry" data-no-collapsible="true" data-request-entry="${rcEscape(row.id)}">
         <div class="rc-entry-heading"><h4>${rcEscape(row.employeeId)} ${rcEscape(row.employeeName)}${kind === 'leave' ? ` · ${rcEscape(row.leaveTypeName)}` : ''}</h4><span class="rc-status rc-status-${rcEscape(row.status)}">${rcEscape(rcRecordStatusText(row))}</span></div>
         <dl class="rc-entry-meta"><div><dt>開始</dt><dd>${rcEscape(row.startText)}</dd></div><div><dt>結束</dt><dd>${rcEscape(row.endText)}</dd></div><div><dt>整筆時數</dt><dd>${rcEscape(row.duration_hours)} 小時</dd></div><div><dt>流程</dt><dd>${rcEscape(row.approvalModeText)}</dd></div>
-        ${kind === 'overtime' ? `<div><dt>休息</dt><dd>${rcEscape((row.breakMinutes ?? row.break_minutes) == null ? '未記錄' : (row.breakMinutes ?? row.break_minutes) + ' 分鐘')}</dd></div><div><dt>申請人</dt><dd>${rcEscape(row.applicantId)} ${rcEscape(row.applicantName)}</dd></div>` : ''}<div><dt>部門</dt><dd>${rcEscape(row.employeeDepartment || '-')}</dd></div></dl>
-        <p class="rc-reason">${rcEscape(row.reason || '未填原因')}</p><p class="rc-record-context">單號：${rcEscape(row.id)} · 申請人：${rcEscape(row.applicantId || '未記錄')} ${rcEscape(row.applicantName || '')} · 申請時間：${rcEscape(row.createdText || '未記錄')}</p>${row.proxyReason || row.proxy_reason ? `<p class="rc-reason">代辦原因：${rcEscape(row.proxyReason || row.proxy_reason)}</p>` : ''}
+        ${kind === 'overtime' ? `<div><dt>休息</dt><dd>${rcEscape((row.breakMinutes ?? row.break_minutes) == null ? '未記錄' : (row.breakMinutes ?? row.break_minutes) + ' 分鐘')}</dd></div>` : ''}<div><dt>部門</dt><dd>${rcEscape(row.employeeDepartment || '-')}</dd></div></dl>
+        <p class="rc-reason">${rcEscape(row.reason || '未填原因')}</p><p class="rc-record-context">單號：${rcEscape(row.id)} · ${rcEscape(typeof requestReviewSubmitterText === 'function' ? requestReviewSubmitterText(row) : `申請人：${row.applicantId || '未記錄'} ${row.applicantName || ''}`)} · 申請時間：${rcEscape(row.createdText || '未記錄')}</p>${row.proxyReason || row.proxy_reason ? `<p class="rc-reason">代辦原因：${rcEscape(row.proxyReason || row.proxy_reason)}</p>` : ''}
         ${kind === 'leave' ? renderLeaveDaysSummary(row) : ''}
         ${typeof renderRequestReviewProgress === 'function' ? renderRequestReviewProgress(row) : ''}
         ${row.approval_mode === 'admin_paper_approved' ? `<details class="rc-paper"><summary>紙本核准資料</summary><p>單號：${rcEscape(row.paperNo || '-')} · 核准者：${rcEscape(row.paperApprovedBy || '-')}</p><p>${rcEscape(row.paperComment || '')}</p>${row.correctedFromRequestId || row.corrected_from_request_id ? `<p>原單：${rcEscape(row.correctedFromRequestId || row.corrected_from_request_id)}</p>` : ''}</details>` : ''}
@@ -110,7 +110,7 @@ function rcEntries(kind, detail) {
         if (review) {
             const notice = row.calendarActions?.review === 'supervisor' && row.additionalReview?.supervisorNotice;
             const saturdays = notice ? [...new Set((row.additionalReview.evidence || []).map(item => item.weekSaturday).filter(Boolean))] : [];
-            return `<tr class="rc-request-row rc-review-row"><td><strong>${rcEscape(row.employeeId)}</strong><br>${rcEscape(row.employeeName)}</td>
+            return `<tr class="rc-request-row rc-review-row"><td><strong>${rcEscape(row.employeeId)}</strong><br>${rcEscape(row.employeeName)}<small class="rc-review-submitter">${rcEscape(typeof requestReviewSubmitterText === 'function' ? requestReviewSubmitterText(row) : `申請人：${row.applicantName || ''} ${row.applicantId || '未記錄'}`)}</small></td>
                 ${kind === 'leave' ? `<td>${rcEscape(row.leaveTypeName)}</td>` : ''}<td>${rcEscape(row.startText)}</td><td>${rcEscape(row.endText)}</td><td>${rcEscape(row.duration_hours)}</td>
                 ${kind === 'overtime' ? `<td>${rcEscape(rest == null ? '未記錄' : rest + ' 分鐘')}</td>` : ''}
                 <td><div class="rc-review-reason">${rcEscape(row.reason || '未填事由')}</div></td>

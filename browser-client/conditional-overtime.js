@@ -222,6 +222,9 @@ function cotInboxGroups(records) {
     return { active: records.filter(row => !backup(row) && !waiting(row)), waiting: records.filter(row => !backup(row) && waiting(row)), backup: records.filter(backup) };
 }
 function cotInboxPageCount(rows) { return Math.max(1, Math.ceil(rows.length / cotPageSize)); }
+function cotSubmitterText(row) {
+    return typeof requestReviewSubmitterText === 'function' ? requestReviewSubmitterText(row) : `申請人：${row.applicantName || '姓名未記錄'} ${row.applicantId || '未記錄'}`;
+}
 function cotInboxTable(rows, waiting = false, backup = false) {
     if (!rows.length) return '<p>目前沒有待額外複核的加班申請。</p>';
     const pages = cotInboxPageCount(rows);
@@ -235,7 +238,7 @@ function cotInboxTable(rows, waiting = false, backup = false) {
         const saturdays = [...new Set((review.evidence || []).map(item => item.weekSaturday || item.saturday).filter(Boolean))];
         const current = review.eligibleReviewerIds || [];
         const people = current.map(id => review.reviewers?.find(person => person.id === id) || id);
-        return `<tr><td><strong>${cotEscape(row.employeeName || '姓名未記錄')}</strong><small>${cotEscape(row.employeeId)}</small></td>
+        return `<tr><td><strong>${cotEscape(row.employeeName || '姓名未記錄')}</strong><small>${cotEscape(row.employeeId)}</small><small>${cotEscape(cotSubmitterText(row))}</small></td>
             <td>${cotEscape(row.startText)}<small>至 ${cotEscape(row.endText)} · ${cotEscape(row.duration_hours)} 小時</small></td>
             ${admin ? `<td class="cot-reason">${cotEscape(row.reason || '—')}</td>` : ''}
             <td>${cotEscape(saturdays.join('、') || '—')}</td>
@@ -311,7 +314,7 @@ async function cotOpenReview(requestId) {
         const picker = (name, label, selected) => `<label class="field"><span>${label}</span>${staff.length ? `<select name="${name}"><option value="">請選擇</option>${staff.map(person => `<option value="${cotEscape(person.id)}" ${person.id === selected ? 'selected' : ''}>${cotEscape(person.id)} ${cotEscape(person.name)}</option>`).join('')}</select>` : `<input name="${name}" value="${cotEscape(selected)}" placeholder="員工工號">`}</label>`;
         const common = (label, required) => `<label class="field"><span>${label}</span><textarea name="reason" maxlength="500" ${required ? 'required' : ''}></textarea></label><label class="cot-check"><input type="checkbox" name="confirm" required>確認送出本次操作</label>`;
         content.removeAttribute('role');
-        content.innerHTML = `<p>單號 ${cotEscape(requestId)}${row.employeeName ? ` · ${cotEscape(row.employeeId)} ${cotEscape(row.employeeName)}` : ''}</p>
+        content.innerHTML = `<p>${cotEscape(cotSubmitterText(row))}</p><p>單號 ${cotEscape(requestId)}${row.employeeName ? ` · ${cotEscape(row.employeeId)} ${cotEscape(row.employeeName)}` : ''}</p>
             ${row.startText && row.endText ? `<p>加班起訖：${cotEscape(row.startText)} 至 ${cotEscape(row.endText)} · ${cotEscape(row.duration_hours)} 小時</p>` : ''}${row.reason ? `<p>加班事由：${cotEscape(row.reason)}</p>` : ''}
             ${row.reviewPolicy ? `<h4>原主管審核</h4>${cotPreviousProgress(row)}` : row.supervisorDecisionText ? `<p>原主管審核：${cotEscape(row.supervisorDecisionText)} ${cotEscape(row.supervisorName)}</p>` : ''}
             <p>${cotEscape(review.status === 'waiting_supervisor' ? cotWaitingLabel : cotLabels[review.status] || '')}</p>${cotEvidence(review.evidence)}<h4>複核歷程</h4>${cotHistory(result.history)}
@@ -329,6 +332,8 @@ async function cotOpenReview(requestId) {
             if (!isDecision && (!primary || primary === backup || !reason)) { error.textContent = '請填主複核人與原因；備援須為不同員工。'; return; }
             if (isDecision && !reason) { error.textContent = '請填寫複核意見。'; return; }
             const body = { revision: review.revision, confirm: fields.has('confirm'), ...(isDecision ? { decision: fields.get('decision'), comment: reason } : { reviewerIds: [primary, backup].filter(Boolean), reason }) };
+            if (isDecision && body.decision === 'approved' && !confirmRequestReviewApproval('overtime', row)) return;
+            if (!live()) return;
             busy = true; error.textContent = '';
             const controls = [...dialog.querySelectorAll('input,select,textarea,button')];
             controls.forEach(control => { control.disabled = true; });

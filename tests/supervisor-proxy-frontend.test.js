@@ -16,6 +16,27 @@ test('proxy simulated identity can inspect and draft but writes reject before ne
     assert.equal(run('spCanView()'), true); assert.equal(run('spCanWrite()'), false);
     await assert.rejects(run("spSave('leave', {})"), /身份模擬/);
 });
+test('proxy submissions refresh the pending count without resubmitting on a failed refresh', async () => {
+    const { run, context } = client();
+    const events = [];
+    context.requestJson = async () => { events.push('post'); return { message:'已建立。' }; };
+    context.reloadDashboard = async () => {
+        events.push('refresh');
+        assert.equal(run('supervisorState.busy'), true);
+        throw new Error('offline');
+    };
+    context.cotInvalidateInbox = () => events.push('invalidate');
+    context.record = message => events.push(message);
+    run("state.dashboard.supervisorProxy.canUse=true; spRoot=()=>null; spLoad=async()=>true; spMessage=record");
+    for (const kind of ['leave','overtime','leave/withdraw']) {
+        events.length = 0;
+        await run(`spSave('${kind}', {})`);
+        assert.deepEqual(events.slice(0,3), ['post','invalidate','refresh']);
+        assert.equal(events.length,4);
+        assert.match(events[3], /已建立.*無需重送/);
+        assert.equal(run('supervisorState.busy'),false);
+    }
+});
 test('proxy overtime preserves manual minutes through time changes and supports restoring auto', async () => {
     const {run, context} = client();
     const values = {startDate:'2026-11-08',endDate:'2026-11-08',startTime:'08:20',endTime:'17:00',breakMinutes:'0',durationHours:''};
@@ -47,8 +68,12 @@ test('proxy overtime preserves manual minutes through time changes and supports 
     const submissions = [];
     context.submitEvent = { target: { closest: () => freshForm }, preventDefault() {} };
     let reason = '甲 乙 😀 丁';
+    let optIn = false;
     context.FormData = class extends Map {
-        constructor() { super([['employeeIds', 'E001'], ['confirmApproval', 'on'], ['reason', reason], ['proxyReason', '代理獨立原因']]); }
+        constructor() {
+            super([['employeeIds', 'E001'], ['confirmApproval', 'on'], ['reason', reason], ['proxyReason', '代理獨立原因']]);
+            if (optIn) this.set('autoApproveEmployeeIds', 'E001');
+        }
         getAll(key) { return this.has(key) ? [this.get(key)] : []; }
     };
     context.captureSubmit = (operation, body) => submissions.push({ operation, body });
@@ -63,7 +88,10 @@ test('proxy overtime preserves manual minutes through time changes and supports 
     assert.equal(submissions[0].body.breakSource, 'automatic_lunch');
     assert.equal(submissions[0].body.reason, '完成設備維護');
     assert.equal(submissions[0].body.proxyReason, '代理獨立原因');
+    assert.deepEqual(submissions[0].body.autoApproveEmployeeIds, []);
+    optIn = true;
     await run("spSyncOvertime(form, form.elements.breakMinutes); handleDashboardSubmit(submitEvent)");
+    assert.deepEqual(submissions[1].body.autoApproveEmployeeIds, ['E001']);
     assert.equal(submissions[1].body.breakMinutes, '40');
     assert.equal(submissions[1].body.breakSource, 'manual');
 });

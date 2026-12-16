@@ -118,3 +118,4 @@
 .rc-review-warning { display: block; min-width: 7rem; max-width: 15rem; white-space: normal; color: #895105; }
 .rc-my-change-requests { margin-top: .8rem; }
 .rc-my-change-requests > summary { padding: .55rem .2rem; cursor: pointer; font-weight: 650; }
+.rc-review-submitter { display: block; margin-top: 2px; font-size: .8rem; line-height: 1.35; overflow-wrap: anywhere; color: #405261; }
