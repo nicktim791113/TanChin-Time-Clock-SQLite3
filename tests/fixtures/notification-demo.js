@@ -65,9 +65,18 @@ if(require.main===module) {
     }
     startNotificationFixture().then(f=>{
         console.log('QA '+f.url+'/browser/');
-        const stop=async()=>{await f.close();process.exit(0);};
+        let stopping=false;
+        const stop=async()=>{
+            if (stopping) return;
+            stopping=true;
+            await f.close();
+            console.log('QA closed');
+            process.exit(0);
+        };
         process.on('SIGINT',stop);process.on('SIGTERM',stop);
         setTimeout(stop,30*60*1000);
-        process.stdin.on('data',chunk=>{if(String(chunk).trim()==='quit') stop();});
+        require('node:readline').createInterface({input:process.stdin}).on('line',line=>{
+            if (line.trim()==='quit') stop();
+        });
     }).catch(e=>{console.error(e);process.exit(1);});
 }

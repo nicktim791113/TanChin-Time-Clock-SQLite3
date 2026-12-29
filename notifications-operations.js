@@ -61,6 +61,20 @@ function onAudit(ctx, record) {
                 { kind: 'assignment', scope: 'mine', id: String(record.target_id) });
         }
     }
+    if (['overtime_additional_settings', 'overtime_additional_reassign'].includes(record.action)) {
+        const settings = record.action === 'overtime_additional_settings';
+        const roles = snapshot => new Map((settings && !snapshot.enabled ? [] : ids(snapshot.reviewerIds))
+            .map((id, index) => [id, index === 0 ? '主要' : '備援']));
+        const previous = roles(before), next = roles(after);
+        for (const id of new Set([...previous.keys(), ...next.keys()])) {
+            if (previous.get(id) === next.get(id)) continue;
+            const title = !next.has(id) ? '週六複核責任已取消' : previous.has(id) ? '週六複核職責已調整' : '新增週六複核責任';
+            const subject = settings ? '週六加班追加複核設定' : '個案週六加班追加複核指派';
+            emit(id, 'assignment', title,
+                `${subject}已變更。${next.has(id) ? `目前職責為${next.get(id)}複核人；實際可處理案件依獨立複核資格判定。` : '已解除此項複核職責。'}`,
+                { kind: 'assignment', scope: 'mine', id: String(record.target_id) });
+        }
+    }
 }
 function attendance(ctx) {
     if (ctx.role !== 'employee' || !ctx.userId || ctx.session?.impersonation?.active) return [];
@@ -68,7 +82,7 @@ function attendance(ctx) {
     const day = date(now - DAY), yesterday = Date.parse(day + 'T00:00:00+08:00');
     const start = Math.max(yesterday, historyWindow.startAt);
     const range = { start, end: yesterday + 2 * DAY, month: date(start).slice(0, 7) };
-    const filters = { employeeId: ctx.userId, overlapStartAt: start, overlapEndAt: range.end - 1, limit: null };
+    const filters = { employeeId: ctx.userId, currentEmployeeOnly: true, overlapStartAt: start, overlapEndAt: range.end - 1, limit: null };
     const punches = ctx.db.queryEmployeeAttendancePunches(ctx.userId, start - DAY, now);
     const result = buildEmployeeAttendance({ range, historyWindow, calendar: ctx.db.getAttendanceCalendar().state(), punches,
         leaveRequests: ctx.db.queryLeaveRequests(filters), overtimeRequests: ctx.db.queryOvertimeRequests(filters), leaveTypes: ctx.db.loadLeaveTypes() });

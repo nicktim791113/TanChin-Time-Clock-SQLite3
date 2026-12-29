@@ -288,7 +288,7 @@ function attachEmployeeAttendanceRoutes(server, { db, requireSession, requireEmp
         if (Object.keys(request.query).some(key => key !== 'month')) fail('僅可查詢本人出勤月份。');
         const historyWindow = punchHistoryWindow(db.getEmployeeBrowserSettings().forEmployee(employeeId).punchHistoryMode);
         const range = attendanceMonth(request.query.month, historyWindow);
-        const filters = { employeeId, overlapStartAt: range.start, overlapEndAt: range.end - 1, limit: null };
+        const filters = { employeeId, currentEmployeeOnly: true, overlapStartAt: range.start, overlapEndAt: range.end - 1, limit: null };
         return { attendance: buildEmployeeAttendance({
             range, historyWindow, calendar: db.getAttendanceCalendar().state(),
             // Pair across midnight and month boundaries without exposing context punches.

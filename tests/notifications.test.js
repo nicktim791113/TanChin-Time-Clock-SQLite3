@@ -175,3 +175,120 @@ test('database rollback, restart and removal preserve the account boundary',asyn
     assert.equal(history().length,0);
     assert.deepEqual(store().list(opts).preferences,{reminders:true,sound:false});
 });
+
+test('reissued employee number cannot receive, open or withdraw earlier applications after a real decision',async t=>{
+    const f=await startNotificationFixture(); t.after(()=>f.close());
+    const {api,call,login,date,db}=f, month=date.slice(0,7);
+    const proxy=await login('A001'), reviewer=await login('D001');
+    const {requestIds:[id]}=await api('/employee/supervisor/overtime',proxy,{employeeIds:['E001'],startDate:date,endDate:date,
+        startTime:'12:00',endTime:'13:00',durationHours:1,breakMinutes:0,reason:'Old private work',proxyReason:'Proxy fixture',confirmApproval:true});
+    const former=await login('E001');
+    assert.ok((await api('/notifications',former)).items.some(i=>i.target.id===id));
+    await api('/notifications/preferences',former,{sound:true,reminders:false});
+    await api('/logout',former,{});
+    const roster=db.loadEmployees().filter(person=>person.id!=='E001');
+    db.saveEmployees(roster);
+    db.saveEmployees([...roster,{id:'E001',name:'New identity',department:'New dept',card:'new-employee-card'}]);
+    const current=await api('/login','',{employeeId:'E001',secret:'new-employee-card',role:'account'});
+    const token=current.token;
+    assert.deepEqual((await api('/notifications',token)).preferences,{reminders:true,sound:false});
+    assert.equal((await call('/employee/overtime/withdraw',token,{requestId:id})).http,403);
+    await api('/employee/overtime/supervisor-decision',reviewer,{requestId:id,decision:'approved',comment:'old decision'});
+    assert.equal(db.getOvertimeRequestById(id).status,'approved');
+    assert.ok(!(await api('/notifications',token)).items.some(i=>i.target.id===id));
+    for (const [kind,requestId] of [['leave',f.leave.requestIds[0]],['overtime',id],['overtime',f.selfId]]) {
+        const link='/employee/'+kind+'/calendar?month='+month+'&requestId='+requestId;
+        assert.equal((await call(link,token)).http,404);
+    }
+    const prior=await api('/employee/salary-advances?applicationMonth='+month,token);
+    assert.equal(prior.requests.length,0);
+    assert.equal((await call('/employee/salary-advances/submit',token,{applicationMonth:month,requestedAmount:5000,note:'QA confidential',idempotencyKey:'qa-first'})).http,409);
+    const reentered=await api('/login','',{employeeId:'E001',secret:'new-employee-card',role:'account'});
+    assert.doesNotMatch(JSON.stringify(reentered.dashboard),/Old private work|old decision|QA confidential/);
+    assert.equal((await api('/employee/overtime/calendar?month='+month,token)).calendar.totalCount,0);
+    // Later, genuine requests of the new employee still work.
+    const review=db.getReviewSupervisors();
+    review.saveBatch({employeeIds:['E001'],supervisorIds:['D001'],mode:'any',requiredSupervisorIds:[],confirmReview:true,confirmClear:false,reason:'New employment',
+        revisions:{E001:review.state().employees.find(r=>r.id==='E001').revision}},e=>({...e,actor_id:'D001',role:'admin'}));
+    await api('/employee/overtime/request',token,{startDate:date,endDate:date,startTime:'14:00',endTime:'15:00',durationHours:1,breakMinutes:0,reason:'New job test'});
+    const fresh=(await api('/employee/overtime/calendar?month='+month,token)).calendar;
+    assert.equal(fresh.totalCount,1);
+    await api('/employee/overtime/supervisor-decision',reviewer,{requestId:fresh.events[0].id,decision:'approved'});
+    assert.ok((await api('/notifications',token)).items.some(i=>i.target.id===fresh.events[0].id));
+});
+
+test('revoked paper creator cannot read overtime in employee role or receive subsequent changes',async t=>{
+    const f=await startNotificationFixture(); t.after(()=>f.close());
+    const {api,call,login,date,db}=f;
+    const setAccess=permissions=>db.saveAccountAccessRecord({employee_id:'A002',allowed_roles:['employee','admin'],admin_preset:'custom',admin_permissions:permissions});
+    const grants=['admin.overtime.view','admin.overtime.paperCreate','admin.overtime.approvedCorrect'];
+    setAccess(grants);
+    const paper=await login('A002','admin'), manager=await login('D001','admin');
+    const route='/admin/overtime/paper-approved', body={employeeIds:['E001'],startDate:date,endDate:date,startTime:'12:00',endTime:'13:00',
+        breakMinutes:0,reason:'QA paper entry',approvedBy:'Fixture approver'};
+    await api(route,paper,body);
+    const requestId=db.queryOvertimeRequests({employeeId:'E001',limit:null}).find(row=>row.approval_mode==='admin_paper_approved').id;
+    await api(route+'/correct',manager,{...body,requestId,endTime:'13:15',reason:'QA corrected private text'});
+    const history=token=>api('/notifications?category=overtime',token);
+    const notification=(await history(paper)).items.find(item=>item.target.id===requestId);
+    assert.equal(notification.target.scope,'admin');
+    const url='/overtime/calendar?month='+date.slice(0,7)+'&requestId='+requestId;
+    assert.equal((await api('/admin'+url,paper)).calendar.request.id,requestId);
+    await api('/logout',paper,{});
+    setAccess(['admin.security.view']);
+    const limited=await login('A002','admin'), employee=await login('A002');
+    const verify=async()=>{
+        assert.equal((await call('/admin'+url,limited)).http,403);
+        assert.equal((await call('/employee'+url,employee)).http,404);
+        assert.equal((await call('/employee'+url+'&scope=review&status=all',employee)).http,404);
+        for(const token of [limited,employee]) {
+            assert.equal((await call('/notifications/read',token,{id:notification.id})).http,404);
+            assert.ok(!(await history(token)).items.some(item=>item.target.id===requestId));
+        }
+    };
+    await verify();
+    await api(route+'/cancel',manager,{requestId,reason:'QA cancel test'});
+    await verify();
+    setAccess(grants);
+    const restored=await login('A002','admin');
+    assert.ok(!(await history(restored)).items.some(i=>i.target.id===requestId && i.title.includes('作廢')));
+});
+
+test('revoking a proxy removes their solo and batch access including old links across roles',async t=>{
+    const f=await startNotificationFixture(); t.after(()=>f.close());
+    const {api,call,login,date,db}=f, employees=['E001'];
+    const review=db.getReviewSupervisors(), proxy=db.getSupervisors();
+    const audit=e=>({...e,actor_id:'D001',role:'admin'});
+    review.saveBatch({employeeIds:employees,supervisorIds:['D001'],mode:'any',requiredSupervisorIds:[],confirmReview:true,confirmClear:false,reason:'QA remove supervisor',
+        revisions:{E001:review.state().employees.find(r=>r.id==='E001').revision}},audit);
+    const creator=await login('A001'), reviewer=await login('D001');
+    const {requestIds:[id]}=await api('/employee/supervisor/overtime',creator,{employeeIds:employees,startDate:date,endDate:date,
+        startTime:'12:00',endTime:'13:00',durationHours:1,breakMinutes:0,reason:'QA proxy private reason',proxyReason:'QA proxy',confirmApproval:true});
+    assert.deepEqual(db.getReviewWorkflow().state('overtime',id).reviewers.map(r=>r.id),['D001']);
+    await api('/employee/overtime/supervisor-decision',reviewer,{requestId:id,decision:'approved'});
+    const old=await api('/notifications',creator);
+    const single=old.items.find(item=>item.target.id===id);
+    assert.equal(single.target.scope,'proxy');
+    const route='/employee/overtime/calendar?month='+date.slice(0,7)+'&requestId='+id;
+    assert.equal((await api(route,creator)).calendar.request.id,id);
+    const before=old.items.filter(i=>i.batchSize===2);
+    assert.equal(before.length,2);
+    proxy.saveAssignments({employeeId:'E001',supervisorIds:[],reason:'QA revoke',confirmClear:true,
+        revision:proxy.assignmentsState().employees.find(r=>r.id==='E001').revision},audit);
+    assert.equal(proxy.isAssigned('A001','E001'),false);
+    await api('/logout',creator,{});
+    const revoked=await login('A001');
+    assert.equal((await call(route,revoked)).http,404);
+    assert.equal((await call(route+'&scope=review&status=all',revoked)).http,404);
+    assert.equal((await call('/employee/supervisor/approved-changes?kind=overtime&requestId='+id,revoked)).http,403);
+    for(const token of [revoked,await login('A001','admin')]) {
+        assert.equal((await call('/notifications/read',token,{id:single.id})).http,404);
+        const list=(await api('/notifications',token)).items.filter(i=>['overtime','leave'].includes(i.category));
+        assert.deepEqual(list.map(i=>i.target.id).sort(),[f.ot.requestIds[1],f.leave.requestIds[1]].sort());
+        for(const item of list) {
+            const detail=await api('/notifications/read',token,{id:item.id});
+            assert.equal(detail.item.target.employeeId,'A002');
+            assert.doesNotMatch(JSON.stringify(detail),/E001|QA proxy private reason/);
+        }
+    }
+});

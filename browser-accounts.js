@@ -70,8 +70,12 @@ function createBrowserAccounts(context) {
     return getAccess(employeeId).allowed_roles.filter((role) => role === 'employee' || approved);
   }
 
+  function sessionExpired(session, now = Date.now()) {
+    return !session || now - (session.authenticatedAt || session.createdAt) > 12 * 60 * 60 * 1000;
+  }
+
   function validSession(session) {
-    if (!session || Date.now() - (session.authenticatedAt || session.createdAt) > 12 * 60 * 60 * 1000) return false;
+    if (sessionExpired(session)) return false;
     if (session.role === 'system_admin') {
       const account = getSystemAdminCredentials();
       return session.systemSignature === fingerprint(`${account.username}:${account.password}`);
@@ -425,7 +429,7 @@ function createBrowserAccounts(context) {
     }
   }
 
-  return { attachRoutes, requireSession, validSession, effectiveRoles, decorateDashboard, pendingDashboard, revoke, revokeEmployee, revokeSystemAdmins, authenticateRecovery, validRecoveryIdentity, revokeDevice };
+  return { attachRoutes, requireSession, validSession, sessionExpired, effectiveRoles, decorateDashboard, pendingDashboard, revoke, revokeEmployee, revokeSystemAdmins, authenticateRecovery, validRecoveryIdentity, revokeDevice };
 }
 
 module.exports = { createBrowserAccounts, RESET_PERMISSION, REVEAL_PERMISSION };

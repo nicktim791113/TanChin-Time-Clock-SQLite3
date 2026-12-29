@@ -27,6 +27,7 @@ function shiftedMonth(value, offset) {
 
 function createSalaryAdvanceStore(sql, addAuditLog, options = {}) {
     const now = options.now || Date.now;
+    const removedAt = id => options.removedAt?.(id) ?? -1;
     sql.exec(`
         CREATE TABLE IF NOT EXISTS salary_advance_settings (id INTEGER PRIMARY KEY CHECK(id=1), revision INTEGER NOT NULL, data_json TEXT NOT NULL, updated_at INTEGER NOT NULL);
         CREATE TABLE IF NOT EXISTS salary_advance_requests (
@@ -139,7 +140,9 @@ function createSalaryAdvanceStore(sql, addAuditLog, options = {}) {
             const replay = sql.prepare('SELECT input_hash,data_json FROM salary_advance_requests WHERE employee_id=? AND idempotency_key=?').get(employeeId, key);
             if (replay) {
                 if (replay.input_hash !== hash) fail('送件識別碼已用於不同內容；請重新整理後確認。', 409);
-                return { request: JSON.parse(replay.data_json), replayed: true };
+                const request = JSON.parse(replay.data_json);
+                if (!(Date.parse(request.createdAt) > removedAt(employeeId))) fail('請重新整理並使用新的送件識別碼。', 409);
+                return { request, replayed: true };
             }
             const policy = settings(), window = currentWindow();
             if (!window.isOpen || applicationMonth !== window.applicationMonth) fail(`目前不在借支登記期間（${window.opensOn} 至 ${window.closesOn}）；請聯絡管理部。`, 403);
@@ -207,7 +210,7 @@ function createSalaryAdvanceStore(sql, addAuditLog, options = {}) {
     function transition(id, input, auditEntry, actorId, operation, employeeId) {
         return sql.transaction(() => {
             const previous = get(id);
-            if (employeeId && previous.employeeId !== employeeId) fail('只能操作本人的借支申請。', 403);
+            if (employeeId && (previous.employeeId !== employeeId || !(Date.parse(previous.createdAt) > removedAt(employeeId)))) fail('只能操作本人的借支申請。', 403);
             if (input.revision !== previous.revision) fail('此申請已被更新，請重新整理後再操作。', 409);
             const reason = text(input.reason, operation === 'review' ? '審核說明' : '操作原因', 500, operation !== 'review');
             const at = new Date(now()).toISOString(), next = { ...previous, revision: previous.revision + 1, updatedAt: at };
@@ -234,6 +237,7 @@ function createSalaryAdvanceStore(sql, addAuditLog, options = {}) {
     }
     function list(filters = {}) {
         const parts = [], values = [];
+        if (filters.createdAfter != null) { parts.push('created_at>?'); values.push(filters.createdAfter); }
         if (filters.applicationMonth) { parts.push('application_month=?'); values.push(month(filters.applicationMonth)); }
         if (filters.employeeId) { parts.push('employee_id=?'); values.push(text(filters.employeeId, '員工工號', 100, true)); }
         if (filters.status) {
@@ -251,7 +255,7 @@ function createSalaryAdvanceStore(sql, addAuditLog, options = {}) {
     }
     function employeeState(employeeId, filters = {}) {
         employee(employeeId);
-        return state({ applicationMonth: filters.applicationMonth, employeeId });
+        return state({ applicationMonth: filters.applicationMonth, employeeId, createdAfter: removedAt(employeeId) });
     }
     function external(query = {}) {
         // A durable revision feed retains cancellation evidence, including revisions newer than an earlier page.

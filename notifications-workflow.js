@@ -44,8 +44,24 @@ const reviewer = (ctx,kind,row,id) => {
 };
 const group = (kind, member) => member?.batch_id ? `workflow:${kind}:${member.batch_id}` : undefined;
 const changeRow = (ctx,id) => hasTable(ctx.sql,'approved_change_requests') ? ctx.sql.prepare('SELECT * FROM approved_change_requests WHERE id=?').get(id) : null;
+// An employee number may be reissued. Compare the source document, never
+// the later decision timestamp, with the last removal of each identity.
+function sameIdentity(ctx,id,createdAt) {
+    if (!table(ctx,'request_review_epochs')) return true;
+    const cutoff=cachedRead(ctx,'epoch:'+id,()=>ctx.sql.prepare('SELECT after_at FROM request_review_epochs WHERE employee_id=?').get(id)?.after_at);
+    return cutoff == null || createdAt > cutoff;
+}
+function activeProxy(ctx,row,id) {
+    return row.applicant_role==='supervisor_proxy' && row.applicant_id===id &&
+        row.approval_mode!=='admin_paper_approved' && sameIdentity(ctx,row.employee_id,row.created_at) &&
+        sameIdentity(ctx,id,row.created_at) && cachedRead(ctx,'proxy:'+JSON.stringify([id,row.employee_id]),()=>
+            table(ctx,'supervisor_assignments')
+                ? Boolean(ctx.sql.prepare('SELECT 1 FROM supervisor_assignments WHERE employee_id=? AND supervisor_id=?').get(row.employee_id,id))
+                : Boolean(ctx.db.getSupervisors?.().isAssigned(id,row.employee_id)));
+}
 function notify(ctx,record,recipient,kind,row,title,body,scope,member) {
     if (!recipient || recipient === 'system' || recipient === 'api') return;
+    if (!sameIdentity(ctx,recipient,row.proposed_at ?? row.created_at)) return;
     ctx.emit({ recipient, category:kind, title, body, target:target(kind,row,scope), subjectId:row.id,
         groupKey:member?.creator_id === recipient ? group(kind,member) : undefined, key:`workflow:${record.id}:${kind}:${row.id}:${recipient}` });
 }
@@ -90,13 +106,17 @@ function onAudit(ctx,record) {
     if (!known) return;
     const recipients = new Map();
     recipients.set(row.employee_id,'mine');
-    if (row.applicant_id && row.applicant_id !== row.employee_id) recipients.set(row.applicant_id,row.approval_mode === 'admin_paper_approved' ? 'mine' : 'proxy');
-    if (member?.creator_id && member.creator_id !== row.employee_id && !recipients.has(member.creator_id)) recipients.set(member.creator_id,row.approval_mode === 'admin_paper_approved' ? 'admin' : 'proxy');
+    const paper = row.approval_mode === 'admin_paper_approved';
+    const creator = member?.creator_id || row.applicant_id;
+    if (creator && creator !== row.employee_id) {
+        if (paper) recipients.set(creator,'admin');
+        else if (activeProxy(ctx,row,creator)) recipients.set(creator,'proxy');
+    }
     const policy=!create && workflow(ctx,kind,row);
     if (!create) for (const person of policy?.reviewers || []) {
         if (!person.revoked && person.decision !== 'pending' && !recipients.has(person.id)) recipients.set(person.id,'review');
     }
-    if (!create && !policy && row.supervisor_decision && reviewer(ctx,kind,row,row.supervisor_id) && !recipients.has(row.supervisor_id)) recipients.set(row.supervisor_id,'review');
+    if (!create && !paper && !policy && row.supervisor_decision && reviewer(ctx,kind,row,row.supervisor_id) && !recipients.has(row.supervisor_id)) recipients.set(row.supervisor_id,'review');
     const extra=!create && kind === 'overtime' && ctx.db.getConditionalOvertimeReview?.().detail(row.id);
     for (const vote of extra?.reviewerVotes || []) {
         if (extra.eligibleReviewerIds?.includes(vote.reviewerId) && !recipients.has(vote.reviewerId)) recipients.set(vote.reviewerId,'review');
@@ -143,19 +163,19 @@ function visible(ctx,item) {
     const t = item.target || {}, kind=t.kind;
     if (kind === 'changes') {
         const row=cachedRead(ctx,'change:'+t.id,()=>changeRow(ctx,t.id));
-        return Boolean(row && (row.proposer_id === ctx.userId || permission(ctx,row.kind === 'leave' ? 'admin.leave.review' : 'admin.overtime.view')));
+        return Boolean(row && sameIdentity(ctx,ctx.userId,row.proposed_at) && (row.proposer_id === ctx.userId || permission(ctx,row.kind === 'leave' ? 'admin.leave.review' : 'admin.overtime.view')));
     }
     if (!['leave','overtime'].includes(kind)) return false;
     const row=readRow(ctx,kind,t.id);
     if (!row) return false;
-    if (row.employee_id === ctx.userId || kind === 'overtime' && row.applicant_id === ctx.userId) return true;
-    if (permission(ctx,kind === 'leave' ? 'admin.leave.review' : 'admin.overtime.view')) return true;
-    if (kind === 'leave' && row.applicant_id === ctx.userId && row.applicant_role === 'supervisor_proxy') {
-        const epochs=table(ctx,'request_review_epochs') ? cachedRead(ctx,'epochs:'+row.employee_id,()=>ctx.sql.prepare('SELECT MAX(after_at) AS cutoff FROM request_review_epochs WHERE employee_id IN (?,?)').get(ctx.userId,row.employee_id)?.cutoff ?? -1) : -1;
-        if(row.created_at > epochs) return true;
-    }
-    const member=cachedRead(ctx,'member:'+kind+':'+row.id,()=>membership(ctx,kind,row.id));
-    if (member?.creator_id === ctx.userId && row.approval_mode !== 'admin_paper_approved' && ctx.db.getSupervisors?.().isAssigned(ctx.userId,row.employee_id)) return true;
+    if (!sameIdentity(ctx,ctx.userId,row.created_at)) return false;
+    if (row.employee_id === ctx.userId) return true;
+    const admin=permission(ctx,kind === 'leave' ? 'admin.leave.review' : 'admin.overtime.view');
+    if (row.approval_mode === 'admin_paper_approved' && t.scope !== 'review') return admin;
+    // A proxy receipt and its batch projection require a live delegation, even
+    // when this actor also has an independent vote or administrative role.
+    if (t.scope === 'proxy' || !t.scope && row.applicant_id === ctx.userId) return activeProxy(ctx,row,ctx.userId);
+    if (admin) return true;
     if (table(ctx,'request_review_policies') && table(ctx,'request_review_votes')) {
         const allowed=cachedRead(ctx,'reviewer:'+kind+':'+row.id,()=>{
             const policy=ctx.sql.prepare('SELECT 1 FROM request_review_policies WHERE kind=? AND request_id=?').get(kind,row.id);

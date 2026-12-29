@@ -96,7 +96,7 @@ test('calendar browser endpoints retain complete history, permission scopes, fil
         const create = (row) => (kind === 'leave' ? db.createLeaveRequest : db.createOvertimeRequest)({ reason: '', supervisor_id: null, applicant_role: 'employee', updated_at: row.created_at, ...row });
         for (let i = 0; i < 620; i += 1) create({
             id: `${kind}-${String(i).padStart(4, '0')}`, employee_id: i === 619 ? 'A001' : 'E001', leave_type_id: 'annual',
-            applicant_id: i === 619 ? 'E001' : 'A001', applicant_role: 'employee', supervisor_id: 'A001',
+            applicant_id: i === 619 ? 'E001' : 'A001', applicant_role: i === 619 ? 'supervisor_proxy' : 'employee', supervisor_id: 'A001',
             start_at: at('2026-10-01T08:00:00'), end_at: at('2026-10-01T17:00:00'), duration_hours: 7.5,
             status: i < 600 ? 'approved' : 'pending_supervisor', reason: `reason ${i}`,
             approval_mode: i === 0 ? (kind === 'leave' ? 'employee_request' : 'self_request') : 'online', created_at: i + 1, updated_at: i + 1
@@ -208,6 +208,9 @@ test('calendar browser endpoints retain complete history, permission scopes, fil
         const attack = await request('/employee/leave/calendar?month=2026-10&employeeId=A001', employee.token);
         assert.equal(attack.calendar.totalCount, 0);
         assert.ok(!JSON.stringify(attack.calendar).includes('Test Manager'));
+        const hidden = await request('/employee/overtime/calendar?month=2026-10&requestId=overtime-0619', employee.token);
+        assert.equal(hidden.status,404);
+        inspection.prepare('INSERT INTO supervisor_assignments (employee_id, supervisor_id, updated_at, updated_by) VALUES (?, ?, ?, ?)').run('A001','E001',1,'A001');
         const proxy = await request('/employee/overtime/calendar?month=2026-10', employee.token);
         assert.equal(proxy.calendar.totalCount, 621);
         assert.ok(proxy.calendar.detail.records.every((row) => row.employee_id === 'E001' || row.applicant_id === 'E001'));
@@ -223,6 +226,7 @@ test('calendar browser endpoints retain complete history, permission scopes, fil
         assert.equal((await request('/employee/overtime/calendar?month=2026-10&relation=self&requestId=overtime-0619', employee.token)).status, 404);
         assert.equal((await request('/employee/leave/calendar?month=2026-10&requestId=leave-next', employee.token)).status, 404);
         assert.equal((await request('/employee/leave/calendar?month=2026-10&requestId=missing', employee.token)).status, 404);
+        inspection.prepare('DELETE FROM supervisor_assignments WHERE employee_id=? AND supervisor_id=?').run('A001','E001');
         const emptyReview = await request('/employee/leave/calendar?month=2026-10&scope=review', employee.token);
         assert.equal(emptyReview.calendar.totalCount, 0);
         for (const kind of ['leave', 'overtime']) {

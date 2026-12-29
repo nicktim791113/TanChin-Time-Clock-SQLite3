@@ -3,6 +3,52 @@ const {test} = require('node:test');
 const assert = require('node:assert/strict');
 const {startFixture} = require('./fixtures/browser-server');
 
+test('broadcast closes all expired streams before delivery and never renews the login lifetime', {timeout:16000}, async t => {
+    const f = await startFixture();
+    const streams = [];
+    const realNow = Date.now;
+    let now = realNow();
+    t.after(async () => {
+        Date.now = realNow;
+        for (const reader of streams) await reader.cancel().catch(()=>{});
+        await f.close();
+    });
+    Date.now = () => now;
+    f.db.setSetting('browserSecuritySettings',{deviceBindingEnabled:false});
+    const root = f.url + '/api/browser';
+    async function login() {
+        const res = await fetch(root+'/login', {method:'POST',headers:{'Content-Type':'application/json'},
+            body:JSON.stringify({employeeId:'E001',secret:'employee-card',role:'account'})});
+        assert.equal(res.status,200);
+        return (await res.json()).token;
+    }
+    async function connect(token) {
+        const response = await fetch(root+'/events',{headers:{Authorization:'Bearer '+token}});
+        assert.equal(response.status,200);
+        const reader = response.body.getReader();
+        streams.push(reader);
+        assert.match(Buffer.from((await reader.read()).value).toString(), /connected/);
+        return reader;
+    }
+    const token = await login();
+    const old = [await connect(token), await connect(token)];
+    const broadcast = require('../server').broadcastDataUpdate;
+    now += 60 * 60 * 1000;
+    const currentToken = await login();
+    const current = await connect(currentToken);
+    now += 10 * 60 * 60 * 1000;
+    broadcast('beforeExpiry');
+    for (const reader of streams) assert.match(Buffer.from((await reader.read()).value).toString(), /beforeExpiry/);
+    // Opening streams and receiving updates must not move authenticatedAt.
+    now += 60 * 60 * 1000 + 5000;
+    // A targeted broadcast must also prune expired clients outside its recipient.
+    broadcast('otherRecipient', {}, 'A001');
+    for (const reader of old) assert.equal((await reader.read()).done,true);
+    assert.equal((await fetch(root+'/events',{headers:{Authorization:'Bearer '+token}})).status,401);
+    broadcast('afterExpiry', {}, 'E001');
+    assert.match(Buffer.from((await current.read()).value).toString(), /afterExpiry/);
+});
+
 test('sync frames contain no credentials, personal data or arbitrary metadata and echo only to sender', {timeout:16000}, async t => {
     const f = await startFixture();
     const streams = [];

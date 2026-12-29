@@ -7,13 +7,17 @@ const { getLeaveDateSegments, guaranteedLeaveHoursInRange } = require('./leave-d
 const parse = value => { if (!value) return {}; if (typeof value !== 'string') return value; try { return JSON.parse(value) || {}; } catch { return {}; } };
 const today = ctx => new Date(ctx.now + 28800000).toISOString().slice(0, 10);
 const employee = value => value.employeeId || value.employee_id;
+const isCurrent = (ctx,id,createdAt) => {
+    const removed = ctx.db.getReviewWorkflow?.()?.removedAt?.(id);
+    return removed == null || (typeof createdAt === 'string' ? Date.parse(createdAt) : createdAt) > removed;
+};
 const can = (ctx, permission) => !ctx.session?.impersonation?.active && Boolean(ctx.can && ctx.can(permission));
 const at = (date, time = '00:00') => Date.parse(`${date}T${time}:00+08:00`);
 const dateOf = time => new Date(time + 28800000).toISOString().slice(0, 10);
 const addDays = (date, days) => dateOf(at(date) + days * 86400000);
-function rows(ctx, table, query = '', params = []) {
+function rows(ctx, table, query = '', params = [], columns = '*') {
     if (!ctx.sql.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(table)) return [];
-    return ctx.sql.prepare(`SELECT * FROM ${table} ${query}`).all(...params);
+    return ctx.sql.prepare(`SELECT ${columns} FROM ${table} ${query}`).all(...params);
 }
 function emit(ctx, recipient, category, title, target, extra = {}) {
     if (recipient) ctx.emit({ recipient: String(recipient), category, title, body: '請開啟對應頁面核對最新內容。', target, ...extra });
@@ -53,9 +57,9 @@ function onAudit(ctx, record) {
         let title = labels[action.slice('salary_advance_'.length)];
         if (action === 'salary_advance_approved' && after.approvedAmount !== after.requestedAmount) title = '借支已複核，核准金額有調整（不表示已發放）';
         else if (action === 'salary_advance_approved') title += '（不表示已發放）';
-        if (title && !(action === 'salary_advance_withdrawn' && String(record.actor_id) === String(employee(after)))) emit(ctx, employee(after), 'salary', title, { kind: 'salary', id: record.target_id, date: `${after.applicationMonth}-01`, scope: 'mine' }, { subjectId: record.target_id });
+        if (title && isCurrent(ctx,employee(after),after.createdAt) && !(action === 'salary_advance_withdrawn' && String(record.actor_id) === String(employee(after)))) emit(ctx, employee(after), 'salary', title, { kind: 'salary', id: record.target_id, date: `${after.applicationMonth}-01`, scope: 'mine' }, { subjectId: record.target_id });
         const registeredBy = after.registeredBy || before.registeredBy;
-        if (['salary_advance_paper_corrected', 'salary_advance_cancelled'].includes(action) && registeredBy && String(registeredBy) !== String(employee(after)) && String(registeredBy) !== String(record.actor_id)) emit(ctx, registeredBy, 'salary', '原補登借支紀錄已有後續異動', { kind: 'salary', id: record.target_id, date: `${after.applicationMonth}-01`, scope: 'admin', watcher: true }, { subjectId: record.target_id });
+        if (['salary_advance_paper_corrected', 'salary_advance_cancelled'].includes(action) && registeredBy && isCurrent(ctx,registeredBy,after.createdAt) && String(registeredBy) !== String(employee(after)) && String(registeredBy) !== String(record.actor_id)) emit(ctx, registeredBy, 'salary', '原補登借支紀錄已有後續異動', { kind: 'salary', id: record.target_id, date: `${after.applicationMonth}-01`, scope: 'admin', watcher: true }, { subjectId: record.target_id });
     }
     if (action === 'meal_choice' && String(record.actor_id) !== String(employee(after)) && Boolean(before.eating) !== Boolean(after.eating)) {
         emit(ctx, employee(after), 'meals', '午餐代登結果已更新', { kind: 'meals', date: after.date, scope: 'mine' });
@@ -63,7 +67,7 @@ function onAudit(ctx, record) {
     if (action === 'meal_membership') emit(ctx, employee(after), 'meals', '團膳參加資格已更新', { kind: 'meals', date: after.effective_date, scope: 'mine' });
     if (record.target_type === 'leave_request') {
         const request = rows(ctx, 'leave_requests', 'WHERE id=?', [record.target_id])[0];
-        if (request && ['withdrawn', 'rejected', 'cancelled', 'voided'].includes(request.status)) {
+        if (request && isCurrent(ctx,request.employee_id,request.created_at) && ['withdrawn', 'rejected', 'cancelled', 'voided'].includes(request.status)) {
             for (const choice of rows(ctx, 'meal_choices', 'WHERE employee_id=? AND eating=0 AND date>=?', [request.employee_id, today(ctx)])) {
                 if (choice.reason?.startsWith(`請假申請 ${request.id}：`)) {
                     const day = mealForPerson(ctx, choice.date, request.employee_id);
@@ -110,7 +114,9 @@ function tasks(ctx) {
         for (const row of rows(ctx, 'salary_advance_requests', "WHERE status='pending_admin'")) result.push({ key: `salary:review:${row.id}`, category: 'salary', title: '借支申請待複核', body: '請開啟管理部待複核頁面處理。', target: { kind: 'salary', id: row.id, date: `${row.application_month}-01`, scope: 'admin' }, createdAt: row.created_at });
     }
     if (can(ctx, 'admin.meals.view') && can(ctx, 'admin.meals.close') && ctx.db.getMeals) {
-        for (const order of rows(ctx, 'meal_orders', 'WHERE date>=? GROUP BY date', [addDays(date, -31)])) {
+        // Unresolved supplier differences do not expire. Read each submitted
+        // date once from the order index without loading every revision snapshot.
+        for (const order of rows(ctx, 'meal_orders', '', [], 'DISTINCT date')) {
             const day = ctx.db.getMeals().dayState(order.date, ctx.now);
             if (day.revision && day.changes.length) result.push({ key: `meals:difference:${day.date}`, category: 'meals', title: '午餐交單內容有異動', body: '請核對已交單內容與最新登記。', target: { kind: 'meals', date: day.date, scope: 'admin' }, createdAt: ctx.now });
         }
@@ -142,7 +148,7 @@ function scheduled(ctx) {
     if (!ctx.userId) return;
     const date = today(ctx), month = date.slice(0, 7), id = String(ctx.userId);
     if (ctx.db.getMeals) {
-        const end = addDays(date, 31), leaves = rows(ctx, 'leave_requests', "WHERE employee_id=? AND status='approved' AND end_at>? AND start_at<?", [id, at(date), at(end)]);
+        const end = addDays(date, 31), leaves = rows(ctx, 'leave_requests', "WHERE employee_id=? AND status='approved' AND end_at>? AND start_at<?", [id, at(date), at(end)]).filter(row => isCurrent(ctx,id,row.created_at));
         for (const value of leaveDates(leaves, date, end)) {
             const day = mealForPerson(ctx, value, id);
             if (day.eating && leaves.some(leave => fullDayLeave(ctx, leave, value, day.schedule))) emit(ctx, id, 'meals', '請假日期仍預訂午餐，請確認', { kind: 'meals', date: value, scope: 'mine', actionable: day.canChange }, { body: day.canChange ? '請開啟該日確認是否保留午餐；可於截止前自行變更。' : '已截止或結單，請洽團膳管理者確認是否保留午餐。', key: `meals:leave-warning:${id}:${value}` });

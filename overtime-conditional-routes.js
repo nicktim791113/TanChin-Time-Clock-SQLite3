@@ -15,9 +15,9 @@ function attachConditionalOvertimeRoutes(server, { db, requireSession, hasPermis
         if (session.role !== 'employee') return false;
         const actor = session.employeeId;
         const cutoff = db.getRequestHistory().window('overtime').startAt;
-        const ownVisible = (row.employee_id === actor || row.applicant_id === actor) && (cutoff == null || row.end_at > cutoff);
+        const ownVisible = db.getReviewWorkflow().canAccessPersonal('overtime', row.id, actor) && (cutoff == null || row.end_at > cutoff);
         return ownVisible || db.getSupervisors().isAssigned(actor, row.employee_id) ||
-            db.getReviewWorkflow().state('overtime', row.id)?.reviewers.some(r => r.id === actor && !r.revoked) ||
+            (row.approval_mode !== 'admin_paper_approved' && db.getReviewWorkflow().state('overtime', row.id)?.reviewers.some(r => r.id === actor && !r.revoked)) ||
             (row.additionalReview?.eligibleReviewerIds || []).includes(actor) ||
             (['pending_supervisor', 'pending_additional'].includes(row.status) && (row.additionalReview?.readableReviewerIds || []).includes(actor));
     };

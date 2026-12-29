@@ -579,7 +579,7 @@ function init(dbFilePath) {
     supervisors: () => supervisors, reviewSupervisors: () => reviewSupervisors, addAuditLog
   });
   dashboardMetrics = createDashboardMetricStore(db, (entry) => addAuditLog(entry));
-  salaryAdvances = createSalaryAdvanceStore(db, (entry) => addAuditLog(entry));
+  salaryAdvances = createSalaryAdvanceStore(db, (entry) => addAuditLog(entry), { removedAt: reviewWorkflow.removedAt });
   deviceRecovery = createDeviceRecoveryStore(db, (entry) => addAuditLog(entry));
   notifications = require('./notifications').createNotificationStore(db, module.exports);
 }
@@ -1206,7 +1206,7 @@ const getLeaveRequestById = (requestId) => {
 
 // ★ [1] 請假管理查詢共用條件：讓畫面分頁、總筆數與既有查詢使用完全相同的篩選規則。
 const buildLeaveRequestWhere = (filters = {}) => {
-    const clauses = [];
+    const clauses = filters.currentEmployeeOnly ? [reviewWorkflow.currentSubject('leave_requests')] : [];
     const params = [];
     if (filters.employeeId) {
         clauses.push('employee_id = ?');
@@ -1579,7 +1579,7 @@ const getOvertimeRequestById = (requestId) => {
 
 // ★ [2] 加班管理查詢共用條件：支援部門員工集合、正確總筆數與資料庫端分頁。
 const buildOvertimeRequestWhere = (filters = {}) => {
-    const clauses = [];
+    const clauses = filters.currentEmployeeOnly ? [reviewWorkflow.currentSubject('overtime_requests')] : [];
     const params = [];
     if (filters.employeeId) {
         clauses.push('employee_id = ?');
@@ -1599,8 +1599,9 @@ const buildOvertimeRequestWhere = (filters = {}) => {
         params.push(String(filters.applicantId));
     }
     if (filters.employeeOrApplicantId) {
-        clauses.push('(employee_id = ? OR applicant_id = ?)');
-        params.push(String(filters.employeeOrApplicantId), String(filters.employeeOrApplicantId));
+        const personal = reviewWorkflow.personalFilter('overtime', String(filters.employeeOrApplicantId));
+        clauses.push(personal.sql);
+        params.push(...personal.params);
     }
     if (filters.supervisorId) {
         const review = reviewWorkflow.filter('overtime', String(filters.supervisorId));

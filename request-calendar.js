@@ -112,7 +112,7 @@ function attachRequestCalendarRoutes(server, context) {
                         const filters = allDates ? { limit: null } : { overlapStartAt: selectedRange.start, overlapEndAt: selectedRange.end - 1, limit: null };
                         const actorId = request.browserSession.employeeId;
                         if (role === 'employee' && !supervisorReview) {
-                            if (kind === 'leave') filters.employeeId = actorId;
+                            if (kind === 'leave') Object.assign(filters, { employeeId: actorId, currentEmployeeOnly: true });
                             else filters.employeeOrApplicantId = actorId;
                         }
                         const lookup = buildLookup(kind);

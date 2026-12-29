@@ -134,7 +134,7 @@ function attachSupervisorRoutes(server, context) {
         if (request.query.date && !range.dates.includes(request.query.date)) fail('日期必須位於選取月份。');
         const page = request.query.page == null ? 1 : Number(request.query.page);
         if (!Number.isSafeInteger(page) || page < 1) fail('無效頁碼。');
-        const rows = employeeIds.flatMap((employeeId) => (kind === 'leave' ? db.queryLeaveRequests : db.queryOvertimeRequests)({ employeeId,
+        const rows = employeeIds.flatMap((employeeId) => (kind === 'leave' ? db.queryLeaveRequests : db.queryOvertimeRequests)({ employeeId, currentEmployeeOnly: true,
             overlapStartAt: range.start, overlapEndAt: range.end - 1, limit: null })).filter((row) => leaveOverlapsRange(row, range.start, range.end))
             .sort((a, b) => (b.created_at - a.created_at) || (String(a.id) < String(b.id) ? 1 : String(a.id) > String(b.id) ? -1 : 0) || String(a.employee_id).localeCompare(String(b.employee_id)));
         const calendar = buildCalendar(range.month, rows);

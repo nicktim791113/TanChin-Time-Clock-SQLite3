@@ -19,6 +19,25 @@ function createReviewWorkflow(sql) {
         const insert = sql.prepare('INSERT INTO request_review_votes (kind, request_id, reviewer_id, required) VALUES (?, ?, ?, ?)');
         ids.forEach((id) => insert.run(kind, row.id, id, Number(required.includes(id))));
     };
+    // Personal access belongs to the current holder of the employee number.
+    // Check both identities and any proxy assignment before pagination or direct lookup.
+    const removedAt = id => sql.prepare('SELECT after_at FROM request_review_epochs WHERE employee_id=?').get(id)?.after_at;
+    const currentSubject = table => `${table}.created_at > COALESCE((SELECT after_at FROM request_review_epochs WHERE employee_id=${table}.employee_id),-1)`;
+    const personalFilter = (kind, actorId) => {
+        const table = kind === 'leave' ? 'leave_requests' : 'overtime_requests';
+        if (kind === 'leave') return {sql:`(${table}.employee_id=? AND ${currentSubject(table)})`,params:[actorId]};
+        return {sql:`(${currentSubject(table)} AND (overtime_requests.employee_id=? OR (
+            overtime_requests.applicant_id=? AND overtime_requests.applicant_role='supervisor_proxy'
+            AND COALESCE(overtime_requests.approval_mode,'')<>'admin_paper_approved'
+            AND overtime_requests.created_at > COALESCE((SELECT after_at FROM request_review_epochs WHERE employee_id=?),-1)
+            AND EXISTS (SELECT 1 FROM supervisor_assignments a WHERE a.employee_id=overtime_requests.employee_id AND a.supervisor_id=?))))`,
+            params:[actorId,actorId,actorId,actorId]};
+    };
+    const canAccessPersonal = (kind, requestId, actorId) => {
+        const table = kind === 'leave' ? 'leave_requests' : 'overtime_requests';
+        const scope = personalFilter(kind,actorId);
+        return Boolean(sql.prepare(`SELECT 1 FROM ${table} WHERE id=? AND ${scope.sql}`).get(requestId,...scope.params));
+    };
     const filter = (kind, actorId) => {
         const table = kind === 'leave' ? 'leave_requests' : 'overtime_requests';
         return { sql: `(${table}.employee_id <> ? AND ((EXISTS (SELECT 1 FROM request_review_votes v WHERE v.kind = ? AND v.request_id = ${table}.id AND v.reviewer_id = ? AND v.decision = 'pending' AND v.revoked = 0)) OR
@@ -46,6 +65,6 @@ function createReviewWorkflow(sql) {
         sql.prepare('UPDATE request_review_votes SET revoked = 1 WHERE reviewer_id = ?').run(id);
         sql.prepare('INSERT OR REPLACE INTO request_review_epochs VALUES (?, ?)').run(id, Date.now());
     });
-    return { state, snapshot, filter, canReview, vote, removeEmployees };
+    return { state, snapshot, filter, canReview, vote, removeEmployees, personalFilter, canAccessPersonal, currentSubject, removedAt };
 }
 module.exports = { createReviewWorkflow };

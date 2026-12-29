@@ -4,6 +4,69 @@ const assert = require('node:assert/strict');
 const Database = require('better-sqlite3');
 const operations = require('../notifications-operations');
 const fs = require('node:fs'), os = require('node:os'), path = require('node:path');
+
+test('real Saturday review settings and case reassignment notify changed responsibilities only', () => {
+    const db = require('../database');
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'tanchin-saturday-assignment-'));
+    try {
+        db.init(path.join(directory, 'isolated.db'));
+        db.saveEmployees(['E1', 'S1', 'S2', 'S3', 'S4'].map(id => ({ id, name: id, card: `synthetic-${id}` })));
+        const store = db.getConditionalOvertimeReview();
+        const audit = entry => ({ ...entry, actor_id: 'S3', actor_role: 'admin' });
+        const list = id => db.getNotifications().list({ session: {}, userId: id, role: 'employee', can: () => false }, { category: 'assignment' }).items;
+        const save = (reviewerIds, enabled = true) => store.save({ enabled, effectiveDate: '2026-11-01', leaveTypeIds: ['personal'], reviewerIds,
+            revision: store.state().revision, confirm: true, reason: 'PRIVATE SETTING REASON' }, audit);
+        save(['S1']);
+        assert.equal(list('S1')[0].title, '新增週六複核責任');
+        save(['S2']);
+        assert.equal(list('S1')[0].title, '週六複核責任已取消');
+        assert.equal(list('S2')[0].title, '新增週六複核責任');
+        save(['S1', 'S2']);
+        assert.equal(list('S1')[0].title, '新增週六複核責任');
+        assert.equal(list('S2')[0].title, '週六複核職責已調整');
+        assert.match(list('S2')[0].body, /備援/);
+        const counts = ['S1', 'S2'].map(id => list(id).length);
+        save(['S1', 'S2']);
+        assert.deepEqual(['S1', 'S2'].map(id => list(id).length), counts);
+        save(['S1', 'S2'], false);
+        assert.equal(list('S1')[0].title, '週六複核責任已取消');
+        assert.equal(list('S2')[0].title, '週六複核責任已取消');
+        const disabledCounts = ['S1', 'S2'].map(id => list(id).length);
+        save(['S2', 'S1'], false);
+        assert.deepEqual(['S1', 'S2'].map(id => list(id).length), disabledCounts);
+        save(['S1', 'S2']);
+        const at = (date, time) => Date.parse(`${date}T${time}:00+08:00`);
+        db.createLeaveRequest({ id: 'saturday-trigger', employee_id: 'E1', applicant_id: 'E1', leave_type_id: 'personal', date_selection_mode: 'legacy_range',
+            start_at: at('2026-11-09', '09:00'), end_at: at('2026-11-09', '10:00'), duration_hours: 1, status: 'pending_supervisor', reason: 'PRIVATE LEAVE',
+            supervisor_id: 'S3', approval_mode: 'employee_request', created_at: 1, updated_at: 1 });
+        const row = { id: 'saturday-case', employee_id: 'E1', applicant_id: 'E1', applicant_role: 'self', status: 'approved', supervisor_id: 'S4', supervisor_decision: 'approved',
+            start_at: at('2026-11-14', '08:20'), end_at: at('2026-11-14', '10:20'), duration_hours: 2, break_minutes: 0,
+            reason: 'PRIVATE OVERTIME', approval_mode: 'self_request', created_at: 1, updated_at: 1 };
+        row.conditional_review_fingerprint = store.preview({ employeeId: 'E1', applicantId: 'E1', startAt: row.start_at, endAt: row.end_at }).fingerprint;
+        db.createOvertimeRequest(row);
+        assert.equal(store.canReview(db.getOvertimeRequestById(row.id), 'S1'), true);
+        const beforeCounts = ['S1', 'S2', 'S3'].map(id => list(id).length);
+        const reassign = reviewerIds => store.reassign({ requestId: row.id, revision: store.detail(row.id).revision, reviewerIds,
+            confirm: true, reason: 'PRIVATE CASE REASON' }, 'S3', audit);
+        reassign(['S3', 'S2']);
+        assert.equal(store.canReview(db.getOvertimeRequestById(row.id), 'S1'), false);
+        assert.equal(store.canReview(db.getOvertimeRequestById(row.id), 'S3'), true);
+        assert.equal(store.canReview(db.getOvertimeRequestById(row.id), 'S2'), false);
+        assert.deepEqual(['S1', 'S2', 'S3'].map((id, i) => list(id).length - beforeCounts[i]), [1, 0, 1]);
+        assert.equal(list('S1')[0].title, '週六複核責任已取消');
+        assert.equal(list('S3')[0].title, '新增週六複核責任');
+        const unchangedCounts = ['S1', 'S2', 'S3'].map(id => list(id).length);
+        reassign(['S3', 'S2']);
+        assert.deepEqual(['S1', 'S2', 'S3'].map(id => list(id).length), unchangedCounts);
+        reassign(['S2', 'S3']);
+        assert.equal(store.canReview(db.getOvertimeRequestById(row.id), 'S2'), true);
+        assert.equal(store.canReview(db.getOvertimeRequestById(row.id), 'S3'), false);
+        assert.equal(list('S2')[0].title, '週六複核職責已調整');
+        assert.match(list('S2')[0].body, /主要/);
+        assert.equal(list('E1').length, 0);
+        assert.equal(JSON.stringify(['S1', 'S2', 'S3'].flatMap(list)).includes('PRIVATE'), false);
+    } finally { db.close(); fs.rmSync(directory, { recursive: true, force: true }); }
+});
 function fixture() {
     const sql = new Database(':memory:');
     operations.init(sql);

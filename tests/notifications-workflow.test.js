@@ -11,7 +11,7 @@ function fixture(t) {
         queryLeaveRequests:filters=>rows.leave.filter(r=>!filters.status||r.status===filters.status),queryOvertimeRequests:filters=>rows.overtime.filter(r=>!filters.status||r.status===filters.status),loadEmployees:()=>[{id:'e1',name:'甲'},{id:'e2',name:'乙'}],
         getReviewWorkflow:()=>({state:(k,id)=>policies.get(id),canReview:(k,r,id)=>r.status==='pending_supervisor' && id!==r.employee_id && Boolean(policies.get(r.id)?.reviewers.some(p=>p.id===id&&!p.revoked&&p.decision==='pending'))}),
         getConditionalOvertimeReview:()=>({detail:id=>details.get(id),canReview:(r,id)=>r.status==='pending_additional'&&Boolean(details.get(r.id)?.eligibleReviewerIds.includes(id))}),
-        getSupervisors:()=>({isAssigned:()=>false})};
+        getSupervisors:()=>({isAssigned:id=>['boss','proxy'].includes(id)})};
     const ctx={sql,db,now:1800000000000,userId:'boss',role:'employee',can:p=>permissions.has(p),emit:i=>sent.push(i)};
     const row=(kind,id,employee='e1',status='pending_supervisor',extra={})=>{const r={id,employee_id:employee,applicant_id:employee,status,start_at:1800000000000,created_at:1700000000000,...extra};rows[kind].push(r);return r;};
     const audit=(kind,r,action,extra={})=>service.onAudit(ctx,{id:sent.length+1,actor_id:'boss',target_type:kind+'_request',target_id:r.id,action,...extra});
@@ -117,7 +117,7 @@ test('real required-review workflow keeps intermediate votes nonfinal and tasks 
     assert(f.sent.at(-1).title.includes('待管理部終審'));
     assert.equal(service.tasks(f.ctx).length,0);f.permissions.add('admin.leave.review');
     assert.equal(service.tasks(f.ctx)[0].target.scope,'admin');
-    workflow.removeEmployees(['boss']);assert.equal(service.visible(f.ctx,{target:{kind:'leave',id:r.id}}),true);
+    workflow.removeEmployees(['boss']);assert.equal(service.visible({...f.ctx},{target:{kind:'leave',id:r.id}}),false);
     f.permissions.clear();assert.equal(service.visible(f.ctx,{target:{kind:'leave',id:r.id}}),false);
 });
 test('failed audits and exports never emit workflow outcomes',t=>{
@@ -141,6 +141,9 @@ test('actual database audit hook persists grouped proxy outcomes without leaking
     db.init(path.join(directory,'isolated.db'));
     db.saveEmployees([{id:'E1',name:'甲',department:'Fixture',card:'card-E1'},{id:'E2',name:'乙',department:'Fixture',card:'card-E2'},{id:'BOSS',name:'主管',department:'Fixture',card:'card-BOSS'}]);
     const start=Date.parse('2026-11-14T08:20:00+08:00');
+    const proxy=db.getSupervisors();
+    for (const employeeId of ['E1','E2']) proxy.saveAssignments({employeeId,supervisorIds:['BOSS'],reason:'QA',
+        revision:proxy.assignmentsState().employees.find(r=>r.id===employeeId).revision},entry=>({...entry,actor_id:'BOSS'}));
     for(const [i,id] of ['E1','E2'].entries()) {
         db.createOvertimeRequest({id:'actual-'+id,employee_id:id,applicant_id:'BOSS',applicant_role:'supervisor_proxy',approval_mode:'supervisor_proxy_auto_approved',
             status:'approved',reason:'Fixture',supervisor_id:'BOSS',supervisor_decision:'approved',supervisor_comment:null,supervisor_decided_at:Date.now(),start_at:start+i*7*86400000,end_at:start+i*7*86400000+3600000,duration_hours:1,break_minutes:0,created_at:Date.now(),updated_at:Date.now()});
@@ -183,7 +186,10 @@ test('paper sources and revoked creator visibility follow actual employee API re
     f.permissions.add('admin.leave.review');assert(service.visible(f.ctx,item));f.permissions.clear();assert.equal(service.visible(f.ctx,item),false);
     const overtime=f.row('overtime','paper-overtime','e1','approved',{approval_mode:'admin_paper_approved',applicant_id:'boss',applicant_role:'admin_paper_proxy'});
     f.audit('overtime',overtime,'create');f.audit('overtime',overtime,'correct',{actor_id:'other'});
-    const own=f.sent.filter(i=>i.recipient==='boss').at(-1);assert.equal(own.target.scope,'mine');assert(service.visible(f.ctx,own));
+    const own=f.sent.filter(i=>i.recipient==='boss').at(-1);
+    assert.equal(own.target.scope,'admin');assert.equal(service.visible(f.ctx,own),false);
+    f.permissions.add('admin.overtime.view');assert(service.visible(f.ctx,own));f.permissions.clear();
+    assert.equal(service.visible(f.ctx,{...own,target:{...own.target,scope:'mine'}}),false);
 });
 test('history uses one lightweight raw SQL snapshot per subject per read context and no enriched getter',t=>{
     const f=fixture(t),sql=f.ctx.sql;

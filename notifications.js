@@ -13,6 +13,7 @@ const states = {approved:'已核准', rejected:'已駁回', pending_supervisor:'
 const fail = (error, statusCode=400) => { throw Object.assign(new Error(error), {statusCode}); };
 const defaultPreferences = {reminders:true, sound:false};
 function createNotificationStore(sql, db) {
+    let adminPermissions;
     sql.exec(`CREATE TABLE IF NOT EXISTS personal_notifications (
         id INTEGER PRIMARY KEY AUTOINCREMENT, recipient TEXT NOT NULL, event_key TEXT NOT NULL,
         category TEXT NOT NULL, title TEXT NOT NULL, body TEXT NOT NULL, target_json TEXT NOT NULL,
@@ -38,6 +39,14 @@ function createNotificationStore(sql, db) {
             if (!item.recipient || !Object.hasOwn(owner,item.category) || !item.title || !item.target) return;
             const recipient=String(item.recipient);
             if (!record && (recipient!==options.userId || !item.key)) return;
+            // A former paper operator must not accumulate messages while access
+            // is revoked, even if their administrator role is granted again later.
+            if (item.target.scope==='admin' && adminPermissions && ['leave','overtime','salary'].includes(item.category)) {
+                const grants=new Set(adminPermissions({role:'admin',employeeId:recipient}));
+                const can=p=>grants.has(p);
+                if (item.category==='salary' ? !benefits.visible({can},item) :
+                    !can(item.category==='leave'?'admin.leave.review':'admin.overtime.view')) return;
+            }
             const target=JSON.stringify(item.target);
             const key=item.key || JSON.stringify([record.id,item.category,item.title,target]);
             // Only the original proxy sees a batch projection. Other roles receive individual records.
@@ -156,10 +165,12 @@ function createNotificationStore(sql, db) {
             .run(options.userId,Number(body.reminders),Number(body.sound));
         return preferences(options.userId);
     }
-    return {onAudit,list,task,detail,mark,save,removeEmployees};
+    return {onAudit,list,task,detail,mark,save,removeEmployees,
+        setAdminPermissions(resolve) { adminPermissions=resolve; }};
 }
 
 function attachNotificationRoutes(server,{db,requireSession,validateDevice,permissions,notify}) {
+    db.getNotifications?.()?.setAdminPermissions?.(permissions);
     const root='/api/browser/notifications';
     function handler(fn) {
         return (req,res)=>{

@@ -80,6 +80,50 @@ test('meal stop supply targets participants and difference tasks require both pe
         assert.equal(benefits.visible(f.ctx, benefits.tasks(f.ctx)[0]), true);
     } finally { f.close(); }
 });
+test('unresolved real meal orders remain tasks at 0, 31, 32 and 71 days until resubmission', () => {
+    const f = fixture(); try {
+        const date = '2026-10-19', start = Date.parse(`${date}T08:00:00+08:00`);
+        f.ctx.now = start;
+        const m = realMeals(f); m.schedule(date, [1]); m.join('E1', date);
+        m.choice('E1', date, false); m.choice('E1', date, true);
+        m.store.closeOrder({ date, version: m.store.dayState(date, start).version, reason: 'initial submission' }, m.context, start);
+        m.choice('E1', date, false);
+        const notifications = require('../notifications').createNotificationStore(f.ctx.sql, f.ctx.db);
+        const can = p => ['admin.meals.view', 'admin.meals.close'].includes(p);
+        const options = () => ({ userId: 'ADMIN', role: 'admin', now: f.ctx.now, can });
+        const query = { tab: 'tasks', category: 'meals' };
+        const originalDayState = m.store.dayState;
+        let calls = [];
+        m.store.dayState = (...args) => { calls.push(args[0]); return originalDayState(...args); };
+        for (const days of [0, 31, 32, 71]) {
+            f.ctx.now = start + days * 86400000;
+            const day = originalDayState(date, f.ctx.now);
+            assert.equal(day.revision, 1); assert.equal(day.changes.length, 1);
+            calls = [];
+            const listed = notifications.list(options(), query);
+            assert.equal(listed.taskCount, 1, `${days} days: live difference remains a task`);
+            assert.deepEqual(listed.taskKeys, [`meals:difference:${date}`]);
+            assert.equal(listed.items[0].target.date, date);
+            assert.deepEqual(calls, [date]);
+            for (const permissions of [[], ['admin.meals.view'], ['admin.meals.close']]) {
+                calls = [];
+                assert.equal(notifications.list({ ...options(), can: p => permissions.includes(p) }, query).taskCount, 0);
+                assert.deepEqual(calls, [], 'unauthorized reads do not compute meal state');
+            }
+            assert.equal(notifications.list({ ...options(), session: { impersonation: { active: true } } }, query).taskCount, 0);
+        }
+        m.store.closeOrder({ date, version: originalDayState(date, f.ctx.now).version, reason: 'resubmit difference' }, m.context, f.ctx.now);
+        assert.equal(originalDayState(date, f.ctx.now).revision, 2);
+        assert.deepEqual(originalDayState(date, f.ctx.now).changes, []);
+        calls = [];
+        assert.equal(notifications.list(options(), query).taskCount, 0);
+        assert.deepEqual(calls, [date], 'multiple revisions only compute the date once');
+        assert.throws(() => notifications.task(options(), `meals:difference:${date}`), { statusCode: 404 });
+        m.choice('E1', date, true);
+        assert.equal(notifications.list(options(), query).taskCount, 1, 'a new historical difference reappears after resubmission');
+    } finally { f.close(); }
+});
+
 test('annual review and unpaid settlement tasks retain separate action permissions', () => {
     const f = fixture(); try {
         f.ctx.sql.exec("CREATE TABLE employee_service_periods(employee_id TEXT,data_json TEXT); CREATE TABLE annual_leave_year_closures(id TEXT,data_json TEXT)");

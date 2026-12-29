@@ -41,15 +41,16 @@ function createApprovedChangeStore(sql, { getRecord, corrections, voids, supervi
       BEGIN SELECT RAISE(ABORT,'Change history is immutable'); END;`);
     const epoch = actorId => sql.prepare('SELECT after_at FROM request_review_epochs WHERE employee_id=?').get(actorId)?.after_at ?? -1;
     const exists = id => Boolean(sql.prepare('SELECT 1 FROM employees WHERE id=?').get(id));
-    const historical = kind => `(r.applicant_id=@actorId AND r.applicant_role='supervisor_proxy'
-        OR EXISTS(SELECT 1 FROM ${kind}_approval_steps WHERE request_id=r.id AND reviewer_role='supervisor' AND reviewer_id=@actorId AND status='approved')
+    // Prior submission alone is not a permanent grant. Paper entries use a synthetic
+    // supervisor approval step, which must never grant employee-workspace access.
+    const historical = kind => `(EXISTS(SELECT 1 FROM ${kind}_approval_steps WHERE request_id=r.id AND reviewer_role='supervisor' AND reviewer_id=@actorId AND status='approved')
         OR EXISTS(SELECT 1 FROM request_review_votes WHERE kind='${kind}' AND request_id=r.id AND reviewer_id=@actorId AND decision='approved' AND revoked=0))`;
     function hasRelationship(kind, row, actorId) {
         if (!kinds.includes(kind) || !row || !actorId || actorId === row.employee_id || !exists(actorId) || !exists(row.employee_id)) return false;
         if (row.created_at <= epoch(row.employee_id)) return false;
         if (supervisors().isAssigned(actorId, row.employee_id) || reviewSupervisors().policy(row.employee_id).supervisorIds.includes(actorId)) return true;
         if (row.created_at <= Math.max(epoch(actorId), epoch(row.employee_id))) return false;
-        if (row.applicant_id === actorId && row.applicant_role === 'supervisor_proxy') return true;
+        if (row.approval_mode === 'admin_paper_approved') return false;
         return Boolean(sql.prepare(`SELECT 1 FROM ${kind}_requests r WHERE r.id=@requestId AND ${historical(kind)}`)
             .get({ actorId,requestId:row.id }));
     }
@@ -57,13 +58,12 @@ function createApprovedChangeStore(sql, { getRecord, corrections, voids, supervi
         supervisors().assignedEmployees(actorId).length > 0 ||
         Boolean(sql.prepare('SELECT 1 FROM approved_change_requests WHERE proposer_id=? AND proposed_at>? LIMIT 1').get(actorId,epoch(actorId))) ||
         kinds.some(kind => Boolean(sql.prepare(`WITH related(id) AS (
-            SELECT id FROM ${kind}_requests WHERE applicant_id=@actorId AND applicant_role='supervisor_proxy'
-            UNION ALL SELECT request_id FROM ${kind}_approval_steps WHERE reviewer_role='supervisor' AND status='approved' AND reviewer_id=@actorId
+            SELECT request_id FROM ${kind}_approval_steps WHERE reviewer_role='supervisor' AND status='approved' AND reviewer_id=@actorId
             UNION ALL SELECT request_id FROM request_review_votes WHERE kind='${kind}' AND reviewer_id=@actorId AND decision='approved' AND revoked=0
           )
           SELECT 1 FROM related JOIN ${kind}_requests r ON r.id=related.id JOIN employees e ON e.id=r.employee_id
             LEFT JOIN request_review_epochs target ON target.employee_id=r.employee_id
-            WHERE r.employee_id<>@actorId AND r.status<>'pending_supervisor' AND r.created_at>@epoch AND r.created_at>COALESCE(target.after_at,-1) LIMIT 1`)
+            WHERE r.employee_id<>@actorId AND COALESCE(r.approval_mode,'')<>'admin_paper_approved' AND r.status<>'pending_supervisor' AND r.created_at>@epoch AND r.created_at>COALESCE(target.after_at,-1) LIMIT 1`)
             .get({ actorId,epoch:epoch(actorId) })))
     );
     const canPropose = (kind, row, actorId) => row?.status === 'approved' &&

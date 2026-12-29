@@ -2161,7 +2161,7 @@ function getEmployeeLeaveState(employee) {
     leaveTypes: leaveTypes.filter((type) => type.enabled),
     historyWindow: dbModule.getRequestHistory().window('leave', historyNow),
     supervisorQueueCount: dbModule.countLeaveRequests({ supervisorId: employee.id, status: 'pending_supervisor' }),
-    myRequests: dbModule.queryLeaveRequests({ employeeId: employee.id, ...dbModule.getRequestHistory().filters('leave', historyNow), limit: 50 })
+    myRequests: dbModule.queryLeaveRequests({ employeeId: employee.id, currentEmployeeOnly: true, ...dbModule.getRequestHistory().filters('leave', historyNow), limit: 50 })
       .map((request) => formatLeaveRequestForDashboard(request, lookup)),
     supervisorQueue: dbModule.queryLeaveRequests({
       supervisorId: employee.id,
@@ -4235,13 +4235,20 @@ function broadcastBrowserDataUpdate(type, meta = {}, recipient = null) {
   const event = { type, timestamp: Date.now(), origin: syncOrigin(meta) };
 
   browserEventClients.forEach((client, clientId) => {
-    if (recipient && browserSessions.get(client.token)?.employeeId !== recipient) return;
+    const session = browserSessions.get(client.token);
+    // Check the fixed login lifetime before every delivery, without repeating
+    // credential/role database reads. Heartbeats retain their full validation.
+    if (session && browserAccounts.sessionExpired(session, event.timestamp)) {
+      browserAccounts.revoke(client.token);
+      return;
+    }
     if (!browserSessions.has(client.token)) {
       clearInterval(client.heartbeat);
       browserEventClients.delete(clientId);
       try { client.response.end(); } catch (error) { /* noop */ }
       return;
     }
+    if (recipient && session.employeeId !== recipient) return;
 
     try {
       const payload = JSON.stringify({ ...event, self: Boolean(meta.source && client.source === meta.source) });
@@ -5729,7 +5736,7 @@ function attachBrowserRoutes(server) {
       const requestId = String(request.body?.requestId || '').trim();
       const leaveRequest = dbModule.getLeaveRequestById(requestId);
       if (!leaveRequest) throw createHttpError('找不到指定的請假申請。', 404);
-      if (leaveRequest.employee_id !== request.browserSession.employeeId) {
+      if (!dbModule.getReviewWorkflow().canAccessPersonal('leave', requestId, request.browserSession.employeeId)) {
         throw createHttpError('只能撤回自己的請假申請。', 403);
       }
       if (!['pending_supervisor', 'pending_admin'].includes(leaveRequest.status)) {
@@ -5888,7 +5895,7 @@ function attachBrowserRoutes(server) {
       const overtimeRequest = dbModule.getOvertimeRequestById(requestId);
       if (!overtimeRequest) throw createHttpError('找不到指定的加班申請。', 404);
       const actorId = request.browserSession.employeeId;
-      if (overtimeRequest.employee_id !== actorId && overtimeRequest.applicant_id !== actorId) {
+      if (!dbModule.getReviewWorkflow().canAccessPersonal('overtime', requestId, actorId)) {
         throw createHttpError('只能撤回自己相關的加班申請。', 403);
       }
       if (!['pending_supervisor', 'pending_additional'].includes(overtimeRequest.status)) {
