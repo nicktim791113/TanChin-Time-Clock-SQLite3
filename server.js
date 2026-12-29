@@ -4041,6 +4041,7 @@ function createBrowserSession(role, employeeId, metadata = {}) {
   const realEmployeeId = metadata.realEmployeeId || employeeId;
   browserSessions.set(token, {
     token,
+    syncSource: Symbol('browser sync source'),
     role,
     employeeId,
     realRole,
@@ -4226,11 +4227,8 @@ function requireDeveloperIdentity(request, response, next) {
 }
 
 function broadcastBrowserDataUpdate(type, meta = {}) {
-  const payload = JSON.stringify({
-    type,
-    timestamp: Date.now(),
-    ...meta
-  });
+  // Only a per-connection echo flag leaves the server. Never forward request metadata.
+  const event = { type, timestamp: Date.now(), origin: syncOrigin(meta) };
 
   browserEventClients.forEach((client, clientId) => {
     if (!browserSessions.has(client.token)) {
@@ -4241,6 +4239,7 @@ function broadcastBrowserDataUpdate(type, meta = {}) {
     }
 
     try {
+      const payload = JSON.stringify({ ...event, self: Boolean(meta.source && client.source === meta.source) });
       client.response.write(`data: ${payload}\n\n`);
     } catch (error) {
       clearInterval(client.heartbeat);
@@ -4250,22 +4249,26 @@ function broadcastBrowserDataUpdate(type, meta = {}) {
   });
 }
 
+function syncOrigin(meta) {
+  return ['browser', 'desktop', 'system'].includes(meta.origin) ? meta.origin : 'system';
+}
+
 function notifyDesktop(type, meta = {}) {
   if (mainWindowRef) {
-    mainWindowRef.webContents.send('data-updated', { type, ...meta });
+    mainWindowRef.webContents.send('data-updated', { type, origin: syncOrigin(meta) });
   }
   broadcastBrowserDataUpdate(type, meta);
   // Leave/calendar edits can reopen the independent overtime review in the same transaction.
   if (type === 'leaveRequests' || type === 'attendanceCalendar') {
     broadcastBrowserDataUpdate('overtimeRequests', meta);
-    if (mainWindowRef) mainWindowRef.webContents.send('data-updated', { type: 'overtimeRequests', ...meta });
+    if (mainWindowRef) mainWindowRef.webContents.send('data-updated', { type: 'overtimeRequests', origin: syncOrigin(meta) });
   }
 }
 
 function getBrowserSyncMeta(request) {
   return {
     origin: 'browser',
-    sessionToken: request?.browserSession?.token
+    source: request?.browserSession?.syncSource
   };
 }
 
@@ -5466,15 +5469,15 @@ function attachBrowserRoutes(server) {
   });
 
   server.get('/api/browser/events', (request, response) => {
-    const token = String(request.query?.token || '').trim();
-    const session = browserSessions.get(token);
+    const session = getBrowserSessionFromRequest(request);
+    const token = session?.token;
     if (!browserAccounts.validSession(session) || ['workspace', 'password_change'].includes(session?.role)) {
       response.status(401).json({ success: false, error: '無效的同步 Token。' });
       return;
     }
 
     response.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
-    response.setHeader('Cache-Control', 'no-cache, no-transform');
+    response.setHeader('Cache-Control', 'no-store, no-transform');
     response.setHeader('Connection', 'keep-alive');
     response.flushHeaders?.();
 
@@ -5493,6 +5496,7 @@ function attachBrowserRoutes(server) {
 
     browserEventClients.set(clientId, {
       token,
+      source: session.syncSource,
       response,
       heartbeat
     });
@@ -7360,10 +7364,7 @@ function attachBrowserRoutes(server) {
       before_data: { count: previousTasks.length },
       after_data: { count: tasks.length }
     });
-    notifyDesktop('automationTasks', {
-      origin: 'browser',
-      sessionToken: request.browserSession.token
-    });
+    notifyDesktop('automationTasks', getBrowserSyncMeta(request));
     response.json({ success: true, message: '自動化任務已更新。' });
   });
 
@@ -7545,10 +7546,7 @@ function attachBrowserRoutes(server) {
         before_data: { directory: previousDirectory },
         after_data: { directory }
       });
-      notifyDesktop('automationExportDirectory', {
-        origin: 'browser',
-        sessionToken: request.browserSession.token
-      });
+      notifyDesktop('automationExportDirectory', getBrowserSyncMeta(request));
       response.json({
         success: true,
         message: directory ? '預設匯出資料夾已更新。' : '已改回使用桌面資料夾作為預設匯出位置。'
@@ -7653,10 +7651,7 @@ function attachBrowserRoutes(server) {
       before_data: { customFields: previousCustomFields },
       after_data: { customFields }
     });
-    notifyDesktop('attendanceExportSettings', {
-      origin: 'browser',
-      sessionToken: request.browserSession.token
-    });
+    notifyDesktop('attendanceExportSettings', getBrowserSyncMeta(request));
     response.json({ success: true, message: '考勤報表匯出欄位設定已更新。' });
   });
 
@@ -7680,10 +7675,7 @@ function attachBrowserRoutes(server) {
         enabledKeyCount: nextSettings.enabledKeyCount
       }
     });
-    notifyDesktop('externalApiSettings', {
-      origin: 'browser',
-      sessionToken: request.browserSession.token
-    });
+    notifyDesktop('externalApiSettings', getBrowserSyncMeta(request));
     response.json({
       success: true,
       message: `外部 API 已${nextSettings.enabled ? '啟用' : '停用'}。`,
@@ -7801,10 +7793,7 @@ function attachBrowserRoutes(server) {
       before_data: { count: automationLogCount },
       after_data: { count: 0 }
     });
-    notifyDesktop('automationLog', {
-      origin: 'browser',
-      sessionToken: request.browserSession.token
-    });
+    notifyDesktop('automationLog', getBrowserSyncMeta(request));
     response.json({ success: true, message: '自動化日誌已清空。' });
   });
 
@@ -7820,10 +7809,7 @@ function attachBrowserRoutes(server) {
       before_data: { heroDescription: previousDescription },
       after_data: { heroDescription }
     });
-    notifyDesktop('displaySettings', {
-      origin: 'browser',
-      sessionToken: request.browserSession.token
-    });
+    notifyDesktop('displaySettings', getBrowserSyncMeta(request));
     response.json({ success: true, message: '頁首頁說明已更新。' });
   });
 
@@ -8054,10 +8040,7 @@ function attachBrowserRoutes(server) {
       target_id: 'systemPassword',
       summary: '更新系統密碼'
     });
-    notifyDesktop('systemPassword', {
-      origin: 'browser',
-      sessionToken: request.browserSession.token
-    });
+    notifyDesktop('systemPassword', getBrowserSyncMeta(request));
     response.json({ success: true, message: '系統密碼已更新。' });
   });
 }

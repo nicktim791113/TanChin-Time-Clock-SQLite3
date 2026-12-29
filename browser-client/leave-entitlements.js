@@ -240,7 +240,7 @@ document.addEventListener('input', (event) => {
 const lePrevSync = handleRealtimeSyncMessage;
 handleRealtimeSyncMessage = async function syncLeaveEntitlements(payload) {
     if (['leaveEntitlements', 'leaveRequests', 'leaveSettings', 'employees'].includes(payload?.type)) {
-        if (payload.sessionToken === state.token && leState.busy) return;
+        if (payload.self === true && leState.busy) return;
         leEmployeeSequence++;
         if (document.getElementById('leave-entitlement-workspace')) {
             if (leState.dirty || leState.preview || leState.busy) { leMessage('額度、請假或名冊有異動，草稿已保留；請重新整理後預覽。', 'info'); return; }

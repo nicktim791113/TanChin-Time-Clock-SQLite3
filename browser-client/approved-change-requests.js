@@ -183,7 +183,7 @@ const acrPreviousSync = handleRealtimeSyncMessage;
 handleRealtimeSyncMessage = async function syncApprovedChanges(payload) {
     if (['approvedChangeRequests', 'leaveRequests', 'overtimeRequests'].includes(payload?.type)) acrInvalidate();
     if (payload?.type === 'approvedChangeRequests' && ['admin','employee'].includes(state.dashboard?.role)) {
-        if (payload.origin === 'browser' && payload.sessionToken === state.token) return;
+        if (payload.origin === 'browser' && payload.self === true) return;
         await reloadDashboard('已同步更正／作廢需求。', 'info', { background: true });
         return;
     }

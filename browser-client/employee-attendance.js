@@ -169,7 +169,7 @@ document.addEventListener('submit', async event => {
 const eaPreviousSync = handleRealtimeSyncMessage;
 handleRealtimeSyncMessage = async function syncAttendanceCalendar(payload) {
     if (payload?.type !== 'attendanceCalendar') return eaPreviousSync(payload);
-    if (payload.origin === 'browser' && payload.sessionToken && payload.sessionToken === state.token) return;
+    if (payload.origin === 'browser' && payload.self === true) return;
     if (state.dashboard?.role === 'employee') {
         const current = employeeAttendanceUi;
         current.sequence++; current.data = null; current.loading = false; current.error = '';

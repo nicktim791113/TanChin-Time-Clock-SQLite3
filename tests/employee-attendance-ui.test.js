@@ -67,7 +67,7 @@ test('calendar sync supersedes a pending employee assessment and keeps the selec
     await ui.click('month', '2026-10');
     await ui.click('raw');
     assert.equal(await ui.run("handleRealtimeSyncMessage({type:'displaySettings'})"), 'displaySettings');
-    await ui.run("handleRealtimeSyncMessage({type:'attendanceCalendar',origin:'browser',sessionToken:state.token})");
+    await ui.run("handleRealtimeSyncMessage({type:'attendanceCalendar',origin:'browser',self:true})");
     assert.equal(ui.requests.length, 1);
     const updated = ui.run("handleRealtimeSyncMessage({type:'attendanceCalendar',origin:'browser',sessionToken:'admin-session'})");
     assert.equal(ui.requests[1].url, '/api/browser/employee/attendance?month=2026-10');

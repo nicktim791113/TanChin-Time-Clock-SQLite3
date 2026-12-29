@@ -273,7 +273,7 @@ handleDashboardChange = async function annualLeaveRoleGuard(event) {
 const alPreviousSync = handleRealtimeSyncMessage;
 handleRealtimeSyncMessage = async function syncAnnualLeave(payload) {
     if (['annualLeave', 'leaveEntitlements', 'leaveRequests', 'leaveSettings', 'employees'].includes(payload?.type)) {
-        if (payload.sessionToken === state.token && alState.busy) return;
+        if (payload.self === true && alState.busy) return;
         if (document.getElementById('annual-leave-workspace')) {
             if (alState.dirty || alState.preview || alState.busy) { alInvalidatePreview(); alMessage('相關資料已有異動，輸入已保留；請重新整理並重新試算後確認。', 'info'); return; }
             await alLoad(); if (payload.type === 'annualLeave') return;

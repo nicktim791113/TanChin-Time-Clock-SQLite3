@@ -158,10 +158,10 @@ test('personal web accounts enforce identity, workspace, password and backup bou
 
     await t.test('SSE rejects pending workspaces and terminates immediately when credentials are reset', async () => {
         const initial = await login('A001', 'A001-test-password');
-        const pendingEvents = await fetch(`${url}/api/browser/events?token=${initial.token}`);
+        const pendingEvents = await fetch(url+'/api/browser/events',{headers:{Authorization:'Bearer '+initial.token}});
         assert.equal(pendingEvents.status, 401);
         const admin = await select(initial.token, 'admin');
-        const events = await fetch(`${url}/api/browser/events?token=${admin.token}`);
+        const events = await fetch(url+'/api/browser/events',{headers:{Authorization:'Bearer '+admin.token}});
         assert.equal(events.status, 200);
         const reader = events.body.getReader();
         assert.equal((await reader.read()).done, false);

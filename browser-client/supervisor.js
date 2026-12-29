@@ -706,14 +706,14 @@ handleDashboardSubmit = async function handleSupervisorSubmit(event) {
 const spPreviousSync = handleRealtimeSyncMessage;
 handleRealtimeSyncMessage = async function handleSupervisorSync(payload) {
     if (['supervisorAssignments', 'employees', 'leaveSettings'].includes(payload?.type)) {
-        if (payload.sessionToken === state.token && supervisorState.busy) return;
+        if (payload.self === true && supervisorState.busy) return;
         if (spRoot() && supervisorState.dirty) { spMessage('主管設定或名冊有異動，請先確認並重新整理；未儲存內容已保留。', 'info'); return; }
         supervisorState.data = null; supervisorState.assignments = null; supervisorState.routes = null; supervisorState.sequence += 1;
         if (spRoot() && !supervisorState.busy) { supervisorState.dirty = false; supervisorState.form = ''; await spLoad(); return; }
         if (payload.type === 'supervisorAssignments') return reloadDashboard('', 'info', { background: true });
     }
     if (spRoot() && ['leaveRequests', 'overtimeRequests', 'meals'].includes(payload?.type)) {
-        if (payload.sessionToken === state.token || supervisorState.busy) return;
+        if (payload.self === true || supervisorState.busy) return;
         if (supervisorState.dirty) { spMessage('資料有異動，請先儲存或重新整理確認。', 'info'); return; }
         await spLoad(); return;
     }

@@ -411,7 +411,7 @@ handleRealtimeSyncMessage = async function handleCalendarSync(payload) {
     }
     if (payload?.type === 'requestHistorySettings' && ['employee', 'admin', 'system_admin'].includes(state.dashboard?.role)) {
         const form = document.querySelector?.('[data-request-history-settings]');
-        if (payload.sessionToken === state.token && form?.dataset.historyBusy === 'true') return;
+        if (payload.self === true && form?.dataset.historyBusy === 'true') return;
         if (form?.dataset.historyDirty === 'true') {
             setMessage(form.querySelector('[data-history-message]'), '紀錄可見範圍已由其他連線更新；未儲存內容已保留，請重新整理後再儲存。', 'info'); return;
         }
@@ -438,7 +438,7 @@ handleRealtimeSyncMessage = async function handleCalendarSync(payload) {
     if (['leaveRequests', 'overtimeRequests', 'employees', 'leaveSettings'].includes(payload?.type)) {
         for (const kind of ['leave', 'overtime']) {
             if (!document.getElementById(`rc-${kind}`) || rcState(kind).view === 'advanced') continue;
-            if (payload.sessionToken === state.token) return;
+            if (payload.self === true) return;
             if (!rcConfirmDiscardQuietly(kind)) {
                 rcState(kind).pending = true;
                 const message = document.querySelector(`#rc-${kind} .rc-message`);

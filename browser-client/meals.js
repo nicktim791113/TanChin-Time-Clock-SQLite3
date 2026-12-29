@@ -315,7 +315,7 @@ handleDashboardSubmit = async function handleMealsSubmit(event) {
 const previousMealSync = handleRealtimeSyncMessage;
 handleRealtimeSyncMessage = async function handleMealsSync(payload) {
     if (['meals', 'leaveRequests', 'employees'].includes(payload?.type) && mealActive()) {
-        if (payload.sessionToken === state.token || mealState.busy) return;
+        if (payload.self === true || mealState.busy) return;
         if (mealState.dirty || mealState.memberEdit || document.activeElement?.closest('[data-meal-form]')) { mealState.pending = true; mealMessage('資料有異動，請先保存內容或重新整理後確認最新餐數。', 'info'); return; }
         try { await mealLoad(); } catch (error) { mealMessage(error.message); } return;
     }

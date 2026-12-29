@@ -1043,7 +1043,7 @@ async function handleRealtimeSyncMessage(payload) {
     ]);
     const developerSyncTypes = new Set(["automationTasks", "automationLog", "systemPassword", "automationExportDirectory", "databaseBackup", "systemHealth", "attendanceExportSettings", "externalApiSettings", "displaySettings"]);
     if (!state.dashboard) return;
-    if (payload.origin === "browser" && payload.sessionToken && payload.sessionToken === state.token) return;
+    if (payload.origin === "browser" && payload.self === true) return;
 
     const role = state.dashboard.role;
     const shouldReload = (role === "employee" && employeeSyncTypes.has(type))
@@ -1062,13 +1062,17 @@ function initializeRealtimeSync() {
     closeRealtimeSync();
     if (!state.token) return;
 
-    const eventSource = new EventSource(`/api/browser/events?token=${encodeURIComponent(state.token)}`);
-    eventSource.onmessage = (event) => {
+    // Stream the same SSE frames with a bearer header. Credentials never enter a URL.
+    const token = state.token, controller = new AbortController();
+    let reconnect, retry = 1500;
+    const eventSource = { close() { controller.abort(); clearTimeout(reconnect); } };
+    const current = () => !controller.signal.aborted && state.syncEventSource === eventSource && state.token === token;
+    function receive(data) {
         try {
-            const payload = JSON.parse(event.data || "{}");
-            if (state.syncEventSource !== eventSource) return;
+            const payload = JSON.parse(data);
+            if (!current()) return;
             if (state.dashboard?.role === 'admin' && payload.type === 'punchRecords') {
-                if (payload.origin === 'browser' && payload.sessionToken && payload.sessionToken === state.token) return;
+                if (payload.origin === 'browser' && payload.self === true) return;
                 requestDashboardPunchSync();
                 return;
             }
@@ -1076,14 +1080,34 @@ function initializeRealtimeSync() {
         } catch (error) {
             console.error("解析即時同步事件失敗:", error);
         }
-    };
-    eventSource.onerror = () => {
-        if (!state.token) {
-            closeRealtimeSync();
+    }
+    async function stream() {
+        try {
+            const response = await fetch('/api/browser/events', { headers: { Authorization: 'Bearer ' + token },
+                signal: controller.signal, cache: 'no-store', redirect: 'error' });
+            if (!current()) return;
+            if ([401, 403].includes(response.status)) { closeRealtimeSync(); return; }
+            if (!response.ok || !response.body) throw new Error('同步暫時無法使用');
+            retry = 1500;
+            const reader = response.body.getReader(), decoder = new TextDecoder();
+            let buffer = '';
+            while (current()) {
+                const part = await reader.read();
+                if (part.done) break;
+                const lines = (buffer + decoder.decode(part.value, {stream:true})).split('\n');
+                buffer = lines.pop();
+                for (const line of lines) if (line.startsWith('data:')) receive(line.slice(5));
+            }
+        } catch {
+            // Offline or switched workspaces. Only the active connection can retry.
         }
-    };
-
+        if (current()) {
+            reconnect = setTimeout(stream, retry);
+            retry = Math.min(30000, retry * 2);
+        }
+    }
     state.syncEventSource = eventSource;
+    stream();
 }
 
 function renderStatsGrid(summary, labels, options = {}) {
@@ -7352,7 +7376,7 @@ handleRealtimeSyncMessage = async function handleRealtimeSyncMessageAuditOverrid
         "displaySettings"
     ]);
     if (!state.dashboard) return;
-    if (payload.origin === "browser" && payload.sessionToken && payload.sessionToken === state.token) return;
+    if (payload.origin === "browser" && payload.self === true) return;
 
     const role = state.dashboard.role;
     const shouldReload = (role === "employee" && employeeSyncTypes.has(type))
