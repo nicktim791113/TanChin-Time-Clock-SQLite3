@@ -390,7 +390,11 @@ const API_ROUTE_CATALOG = [
   { category: '網頁個人帳號', method: 'POST', path: '/api/browser/accounts/password/reset', auth: '密碼管理權限與操作者再次驗證', description: '設定或重設臨時網頁密碼，下次登入須修改' },
   { category: '網頁個人帳號', method: 'POST', path: '/api/browser/accounts/password/reveal', auth: '密碼查看權限與操作者再次驗證', description: '查回目前有效的個人網頁密碼並留下稽核' },
   { category: '瀏覽器入口', method: 'GET', path: '/api/browser/dashboard', auth: 'Session', description: '取得目前登入角色的儀表板資料' },
-  { category: '瀏覽器入口', method: 'GET', path: '/api/browser/events?token=...', auth: 'Session', description: '即時同步事件流（SSE）' },
+  { category: '瀏覽器入口', method: 'GET', path: '/api/browser/events', auth: 'Authorization Bearer', description: '即時同步事件流（SSE），僅接受登入授權標頭' },
+  { category: '網頁個人帳號', method: 'GET', path: '/api/browser/notifications', auth: '本人登入', description: '依目前權限取得通知、未讀數和待辦' },
+  { category: '網頁個人帳號', method: 'GET', path: '/api/browser/notifications/task', auth: '本人登入', description: '重新核對待辦是否仍可處理' },
+  { category: '網頁個人帳號', method: 'POST', path: '/api/browser/notifications/read', auth: '本人登入', description: '開啟單則通知或標記截至指定通知的全部已讀' },
+  { category: '網頁個人帳號', method: 'POST', path: '/api/browser/notifications/preferences', auth: '本人登入', description: '儲存新消息提示與提示音偏好' },
   { category: '瀏覽器入口', method: 'POST', path: '/api/browser/punch', auth: '員工', description: '瀏覽器版員工自行打卡' },
   { category: '管理者 API', method: 'POST', path: '/api/browser/admin/browser-punch-permissions', auth: '安全管理者或系統管理者', description: '設定個別員工網頁打卡權限，不影響實體卡' },
   { category: '主管設定 API', method: 'GET', path: '/api/browser/supervisors/routes', auth: '審核路徑設定權限或系統管理者', description: '讀取請假／加班共用部門主管審核路徑' },
@@ -4226,11 +4230,12 @@ function requireDeveloperIdentity(request, response, next) {
   next();
 }
 
-function broadcastBrowserDataUpdate(type, meta = {}) {
+function broadcastBrowserDataUpdate(type, meta = {}, recipient = null) {
   // Only a per-connection echo flag leaves the server. Never forward request metadata.
   const event = { type, timestamp: Date.now(), origin: syncOrigin(meta) };
 
   browserEventClients.forEach((client, clientId) => {
+    if (recipient && browserSessions.get(client.token)?.employeeId !== recipient) return;
     if (!browserSessions.has(client.token)) {
       clearInterval(client.heartbeat);
       browserEventClients.delete(clientId);
@@ -4539,6 +4544,8 @@ function buildBrowserAuditLogEntry(request, entry) {
     ? `${session.realRole || 'developer'}:${session.role}`
     : session?.role;
   return {
+    batchId: Array.isArray(request?.body?.employeeIds) && request.body.employeeIds.length > 1
+      ? (request.notificationBatchId ||= crypto.randomUUID()) : null,
     timestamp: Date.now(),
     actor_id: entry.actor_id ?? actorId,
     actor_name: entry.actor_name ?? actor?.name ?? session?.realEmployeeName ?? null,
@@ -5006,6 +5013,7 @@ async function executeAutomationTask(task) {
   }
 
   dbModule.addAutomationLog({
+    taskId: task.id,
     timestamp: Date.now(),
     message,
     status
@@ -7375,7 +7383,11 @@ function attachBrowserRoutes(server) {
         id: request.body?.id || `immediate_${Date.now()}`,
         enabled: true
       });
-      const result = await executeAutomationTask(task);
+      const result = await executeAutomationTask(task).catch(error => {
+        dbModule.addAutomationLog({ timestamp:Date.now(), taskId:task.id, status:'error', message:'手動執行自動化任務失敗' });
+        notifyDesktop('automationLog', getBrowserSyncMeta(request));
+        throw error;
+      });
       writeBrowserAuditLog(request, {
         action: 'execute',
         target_type: 'automation_task',
@@ -8316,6 +8328,13 @@ function createServerApp() {
     db: dbModule, requireSession: requireBrowserSession, requireRole: requireBrowserRole,
     requirePermission: requireAdminPermission, auditEntry: buildBrowserAuditLogEntry,
     notify: (request) => { notifyDesktop('meals', getBrowserSyncMeta(request)); notifyDesktop('auditLogs', getBrowserSyncMeta(request)); }
+  });
+  require('./notifications').attachNotificationRoutes(server, {
+    db: dbModule, requireSession: requireBrowserSession, validateDevice: validateBoundEmployeeDevice,
+    permissions: getAdminPermissionsForSession, notify: request => {
+      // Read state belongs to this user, not to other connected accounts.
+      broadcastBrowserDataUpdate('notifications', getBrowserSyncMeta(request), request.browserSession.employeeId);
+    }
   });
   attachSalaryAdvanceRoutes(server, {
     db: dbModule, requireSession: requireBrowserSession, hasPermission: hasAdminPermission,

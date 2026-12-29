@@ -42,6 +42,7 @@ let reviewWorkflow = null;
 let dashboardMetrics = null;
 let salaryAdvances = null;
 let deviceRecovery = null;
+let notifications = null;
 let currentDbFilePath = '';
 
 function init(dbFilePath) {
@@ -580,6 +581,7 @@ function init(dbFilePath) {
   dashboardMetrics = createDashboardMetricStore(db, (entry) => addAuditLog(entry));
   salaryAdvances = createSalaryAdvanceStore(db, (entry) => addAuditLog(entry));
   deviceRecovery = createDeviceRecoveryStore(db, (entry) => addAuditLog(entry));
+  notifications = require('./notifications').createNotificationStore(db, module.exports);
 }
 
 function close() {
@@ -603,6 +605,7 @@ function close() {
   dashboardMetrics = null;
   salaryAdvances = null;
   deviceRecovery = null;
+  notifications = null;
   currentDbFilePath = '';
 }
 
@@ -770,6 +773,7 @@ const saveEmployees = (employees) => {
         reviewWorkflow?.removeEmployees(removedIds);
         dashboardMetrics?.removeEmployees(removedIds);
         employeeBrowserSettings?.removeEmployees(removedIds);
+        notifications?.removeEmployees(removedIds);
         run('DELETE FROM employees');
         for (const emp of employees) insert.run(normalizeEmployeeForStorage(emp));
         run('DELETE FROM web_credentials WHERE employee_id NOT IN (SELECT id FROM employees)');
@@ -787,6 +791,7 @@ const deleteAllEmployees = () => db.transaction(() => {
     reviewWorkflow?.removeEmployees(all('SELECT id FROM employees').map((row) => row.id));
     dashboardMetrics?.removeEmployees(all('SELECT id FROM employees').map((row) => row.id));
     employeeBrowserSettings?.removeEmployees(all('SELECT id FROM employees').map((row) => row.id));
+    notifications?.removeEmployees(all('SELECT id FROM employees').map((row) => row.id));
     run('DELETE FROM web_credentials');
     run('DELETE FROM supervisor_assignments');
     run('DELETE FROM employee_review_supervisors');
@@ -2267,7 +2272,12 @@ const loadAutomationTasks = () => {
         enabled: t.enabled === 1
     }));
 };
-const addAutomationLog = (record) => run('INSERT INTO automation_log (timestamp, message, status) VALUES (?, ?, ?)', record.timestamp, record.message, record.status);
+const addAutomationLog = (record) => db.transaction(() => {
+    const result = run('INSERT INTO automation_log (timestamp, message, status) VALUES (?, ?, ?)', record.timestamp, record.message, record.status);
+    if (record.taskId) notifications?.onAudit({ action:'automation_task_result', timestamp:record.timestamp,
+        after_data:{ taskId:record.taskId, status:record.status } });
+    return result;
+})();
 const loadAutomationLog = () => all('SELECT * FROM automation_log ORDER BY timestamp DESC');
 const clearAutomationLog = () => run('DELETE FROM automation_log');
 
@@ -2363,7 +2373,7 @@ function mapAuditLogRow(row) {
     };
 }
 
-const addAuditLog = (record) => run(
+const insertAuditLog = (record) => run(
     `INSERT INTO audit_logs (
         timestamp, actor_id, actor_name, role, channel, action,
         target_type, target_id, summary, before_json, after_json,
@@ -2384,6 +2394,15 @@ const addAuditLog = (record) => run(
     record.ip_address || null,
     record.session_token_suffix || null
 );
+
+function addAuditLog(record) {
+    const write = () => {
+        const result = insertAuditLog(record);
+        notifications?.onAudit({ ...record, id: Number(result.lastInsertRowid) });
+        return result;
+    };
+    return db.inTransaction ? write() : db.transaction(write)();
+}
 
 const getAuditLogsForArchive = (cutoffTimestamp, limit = 2000) => {
     const normalizedLimit = Math.max(1, Math.min(Number(limit) || 2000, 5000));
@@ -2525,6 +2544,7 @@ module.exports = {
   getDashboardMetrics: () => dashboardMetrics,
   getSalaryAdvances: () => salaryAdvances,
   getDeviceRecovery: () => deviceRecovery,
+  getNotifications: () => notifications,
   queryDeviceLoginDiagnostics,
   getMeals: () => meals,
   init, close,

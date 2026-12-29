@@ -382,7 +382,7 @@ test('supervisor UI escapes staff text, uses inline withdrawal and discards stal
     vm.runInContext('supervisorState.assignments = { secret: 1 }; handleLogout()', context);
     assert.equal(vm.runInContext('supervisorState.assignments', context), null);
     vm.runInContext('supervisorState.data = { retained: true }; supervisorState.busy = true', context);
-    await vm.runInContext("handleRealtimeSyncMessage({ type: 'supervisorAssignments', sessionToken: 'another-account' })", context);
+    await vm.runInContext("handleRealtimeSyncMessage({ type: 'supervisorAssignments', self: true })", context);
     assert.equal(vm.runInContext('supervisorState.data.retained', context), true, 'own save notifications must not erase the success refresh');
     state.dashboard = { role: 'admin', permissions: { admin: ['admin.leave.settings'] } };
     state.activeSections.admin = 'supervisors';

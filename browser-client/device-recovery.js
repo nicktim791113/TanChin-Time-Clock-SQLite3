@@ -190,6 +190,33 @@
     });
     document.addEventListener('DOMContentLoaded', () => {
         offer();
+        // Only this tab has the applicant proof. Never fetch another person's result.
+        let checkingRecovery = false;
+        async function checkRecoveryResult() {
+            if (!pending || state.token || checkingRecovery || document.hidden || dialog?.dataset.busy === 'true' ||
+                !['pending','approved'].includes(pending.status || 'pending')) return;
+            const typedId = ui.employeeIdInput.value.trim();
+            if (typedId && typedId !== pending.employeeId) return;
+            if (Number(pending.expiresAt) <= Date.now()) {
+                showPending({ status: 'expired' });
+                remember(null);
+                return;
+            }
+            const applicant = pending, identity = generation;
+            checkingRecovery = true;
+            try {
+                const result = await requestRecovery('status', { requestId: applicant.requestId, requestToken: applicant.requestToken });
+                const currentId = ui.employeeIdInput.value.trim();
+                if (identity !== generation || pending !== applicant || state.token || (currentId && currentId !== applicant.employeeId)) return;
+                const changed = result.status !== applicant.status;
+                remember({ ...applicant, status: result.status });
+                if (changed) showPending(result);
+            } catch { /* Keep the manual status control available during transient outages. */ }
+            finally { checkingRecovery = false; }
+        }
+        setInterval(checkRecoveryResult, 5000);
+        document.addEventListener('visibilitychange', checkRecoveryResult);
+        checkRecoveryResult();
         const previousRender = renderDashboard;
         let identity = '';
         renderDashboard = function renderRecoveryDashboard(dashboard) {

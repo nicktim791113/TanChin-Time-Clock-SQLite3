@@ -11,7 +11,7 @@ const applicant = (employeeId = 'SYNTHETIC_A') => ({ employeeId, requestId: 'syn
 function deferred() { let resolve; const promise = new Promise((done) => { resolve = done; }); return { promise, resolve }; }
 
 function fixture({ pending, employeeId = 'SYNTHETIC_A', view = true, manage = true, admin = false } = {}) {
-    const listeners = {}, local = new Map(), calls = [], saved = [], dialogs = [];
+    const listeners = {}, local = new Map(), calls = [], saved = [], dialogs = [], intervals = [];
     if (pending) local.set(pendingKey, JSON.stringify(pending));
     let responder = async () => ({ success: true }), storeError = null, logoutCount = 0;
     class Node {
@@ -36,7 +36,7 @@ function fixture({ pending, employeeId = 'SYNTHETIC_A', view = true, manage = tr
     adminContainer.querySelector = () => adminTarget;
     const state = { token: 'synthetic-session', dashboard: admin ? { role: 'admin', user: { id: 'SYNTHETIC_MANAGER' } } : null };
     const context = vm.createContext({ console, Date, JSON, Object, String, Number, Map, Set,
-        window: {}, state,
+        window: {}, state, setInterval: callback => intervals.push(callback),
         sessionStorage: { getItem: (key) => local.get(key) || null, setItem: (key, value) => local.set(key, value), removeItem: (key) => local.delete(key) },
         ui: { employeeIdInput: { value: employeeId }, loginView: new Node(), dashboardContent: new Node() },
         document: { activeElement: new Node(), body: new Node(),
@@ -62,6 +62,7 @@ function fixture({ pending, employeeId = 'SYNTHETIC_A', view = true, manage = tr
     for (const callback of listeners.DOMContentLoaded || []) callback();
     const emit = async (kind, event) => { for (const callback of listeners[kind] || []) await callback(event); };
     return { context, state, calls, local, saved, adminTarget, dialogs,
+        async tick() { for (const callback of intervals) await callback(); },
         get dialog() { return dialogs.findLast((node) => node.isConnected) || null; },
         get logoutCount() { return logoutCount; },
         respond(fn) { responder = fn; }, failStorage(error) { storeError = error; },
@@ -71,6 +72,39 @@ function fixture({ pending, employeeId = 'SYNTHETIC_A', view = true, manage = tr
         submit(form, decision) { return emit('submit', { target: form, submitter: { value: decision }, preventDefault() {} }); }
     };
 }
+
+test('anonymous recovery polling shows approval but never completes recovery automatically', async () => {
+    const f = fixture({ pending: applicant() });
+    f.state.token = '';
+    f.respond(async () => ({ success: true, status: 'approved' }));
+    await f.tick();
+    assert.match(f.dialog.innerHTML, /完成恢復/);
+    assert.equal(f.calls.filter(call => call.url.endsWith('/complete')).length, 0);
+    assert.equal(f.saved.length, 0);
+});
+
+test('recovery polling cannot reopen a dialog after an account signs in', async () => {
+    const f = fixture({ pending: applicant() }), response = deferred();
+    f.state.token = ''; f.respond(() => response.promise);
+    const check = f.tick();
+    f.state.token = 'other-session';
+    response.resolve({ success: true, status: 'approved' }); await check;
+    assert.equal(f.dialog, null);
+});
+
+test('expiry replaces stale completion controls, clears proof, and a different login never polls the applicant', async () => {
+    const other = fixture({ pending: applicant(), employeeId: 'OTHER' });
+    other.state.token = ''; await other.tick();
+    assert.equal(other.calls.length, 0);
+    const pending = { ...applicant(), status:'approved' }, f = fixture({ pending });
+    f.state.token = '';
+    f.context.Date = class extends Date { static now() { return pending.expiresAt; } };
+    await f.tick(); await f.tick();
+    assert.match(f.dialog.innerHTML, /已逾期/);
+    assert.doesNotMatch(f.dialog.innerHTML, /data-recovery-action="complete"/);
+    assert.equal(f.local.has(pendingKey),false);
+    assert.equal(f.calls.length,0);
+});
 
 test('changing the login employee discards the other applicants pending proof before starting a recovery', async () => {
     const f = fixture({ pending: applicant('SYNTHETIC_A'), employeeId: 'SYNTHETIC_B' });

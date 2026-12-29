@@ -62,3 +62,19 @@ test('a draft first edited while the background request is in flight is preserve
     assert.equal(context.state.dashboard, dashboard);
     assert.ok(notices.has('dashboard-sync-notice'));
 });
+
+test('employee and developer drafts survive background changes while an identity switch still wins', async () => {
+    for(const role of ['employee','developer']){
+        const {context,dashboard,notices,run}=fixture();
+        dashboard.role=role;
+        context.fetchDashboard=async()=>({...dashboard});
+        run('dashboardSyncEdits.add(editedForm)');
+        await run("reloadDashboard('', 'info', { background: true })");
+        assert.equal(context.state.dashboard,dashboard);
+        assert.ok(notices.has('dashboard-sync-notice'));
+        const next={...dashboard,user:{id:'A2'}};
+        context.fetchDashboard=async()=>next;
+        await run("reloadDashboard('', 'info', { background: true })");
+        assert.equal(context.state.dashboard,next);
+    }
+});

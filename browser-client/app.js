@@ -833,11 +833,11 @@ function updateDashboardPunchSummary(dashboard) {
 }
 
 function scheduleDashboardSync() {
-    if (!dashboardSyncPending || dashboardSyncRunning || dashboardSyncQueued || state.dashboard?.role !== 'admin' || dashboardSyncHasEdits()) return;
+    if (!dashboardSyncPending || dashboardSyncRunning || dashboardSyncQueued || !state.dashboard || dashboardSyncHasEdits()) return;
     dashboardSyncQueued = true;
     setTimeout(() => {
         dashboardSyncQueued = false;
-        if (dashboardSyncPending && state.dashboard?.role === 'admin' && !dashboardSyncHasEdits()) requestDashboardPunchSync();
+        if (dashboardSyncPending && state.dashboard && !dashboardSyncHasEdits()) requestDashboardPunchSync();
     }, 0);
 }
 
@@ -861,9 +861,9 @@ async function reloadDashboard(message = "", type = "success", options = {}) {
     const initialToken = state.token;
     const stillCurrent = () => state.token === initialToken && (!options.background || state.dashboard === initialDashboard);
     const deferBackgroundRender = (dashboard) => {
-        if (!options.background || dashboard.role !== 'admin' || dashboardSyncScope(dashboard) !== dashboardSyncScope(initialDashboard) || !dashboardSyncHasEdits()) return false;
+        if (!options.background || dashboardSyncScope(dashboard) !== dashboardSyncScope(initialDashboard) || !dashboardSyncHasEdits()) return false;
         dashboardSyncPending = true;
-        updateDashboardPunchSummary(dashboard);
+        if (dashboard.role === 'admin') updateDashboardPunchSummary(dashboard);
         showDashboardSyncNotice(true);
         return true;
     };
@@ -1071,6 +1071,8 @@ function initializeRealtimeSync() {
         try {
             const payload = JSON.parse(data);
             if (!current()) return;
+            window.personalNotifications?.sync(payload.type);
+            if (payload.type === 'notifications') return;
             if (state.dashboard?.role === 'admin' && payload.type === 'punchRecords') {
                 if (payload.origin === 'browser' && payload.self === true) return;
                 requestDashboardPunchSync();
@@ -3371,7 +3373,7 @@ function stopClock() {
 }
 
 function renderDashboard(dashboard) {
-    const keepPendingSync = dashboardSyncPending && dashboard === state.dashboard && dashboard.role === 'admin';
+    const keepPendingSync = dashboardSyncPending && dashboard === state.dashboard;
     dashboardSyncEdits.clear();
     dashboardSyncPending = keepPendingSync;
     if (!keepPendingSync) showDashboardSyncNotice(false);
@@ -13706,8 +13708,9 @@ function initialize() {
     ui.dashboardContent.addEventListener("change", handleAdminReportEmployeeInput);
     for (const eventName of ["pointerdown", "pointermove", "pointerup", "pointercancel", "lostpointercapture", "keydown"]) ui.dashboardContent.addEventListener(eventName, handleAdminReportCardDrag);
     const rememberDashboardEdit = (event) => {
-        if (state.dashboard?.role !== 'admin') return;
+        if (!state.dashboard) return;
         const field = event.target;
+        if (state.dashboard.role !== 'admin' && !field.closest('form,.review-comment-input,[contenteditable="true"]')) return;
         if (field.matches('input:not([type="hidden"]),select,textarea,[contenteditable="true"]')) dashboardSyncEdits.add(field.form || field.closest('form') || field);
     };
     ui.dashboardContent.addEventListener('input', rememberDashboardEdit, true);

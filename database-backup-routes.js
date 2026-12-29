@@ -184,10 +184,10 @@ function attachDatabaseBackupRoutes(server, {
     const settings = getSettings();
     const selected = destination === 'primary' ? settings.effectiveDirectory : settings.secondaryDirectory;
     if (!selected) fail('尚未設定這個備份位置，請先儲存位置設定。');
-    const directoryPath = validateDirectory(selected, '所選備份位置');
     const key = body.download ? sessionKey(request) : null;
     let downloadDirectory = '', published = false;
     try {
+      const directoryPath = validateDirectory(selected, '所選備份位置');
       if (body.download) downloadDirectory = reserveDownload();
       const result = await createBackup({ directoryPath, retentionCount: settings.retentionCount, reason: 'manual',
         actor: request.browserSession.employeeId || request.browserSession.role || 'developer',
@@ -211,6 +211,8 @@ function attachDatabaseBackupRoutes(server, {
           db.addAutomationLog({ timestamp: now(), message, status: 'success' });
           audit(request, { action: 'backup', target_type: 'database', target_id: 'app_data.db', summary: message,
             after_data: { filePath: result.filePath, manifestPath: result.manifestPath, sizeBytes: result.sizeBytes, sha256: result.sha256, destination, downloadPrepared: !!downloadEntry } });
+          audit(request, { action: 'database_backup_result', target_type: 'database', target_id: destination,
+            summary: '完整資料庫備份結果', after_data: { operationId: destination, status: result.retentionWarning ? 'warning' : 'success' } });
         });
       } catch (error) {
         error.publicMessage = '備份檔已建立並保留在所選位置，但稽核紀錄未完成，尚未提供下載。請先確認主機稽核儲存狀態。';
@@ -221,6 +223,12 @@ function attachDatabaseBackupRoutes(server, {
         publicResult.download = { token: downloadEntry.token, fileName: downloadEntry.fileName, expiresAt: downloadEntry.expiresAt };
       }
       response.json({ success: true, message, data: { ...publicResult, destination }, ...presentation(request, ['databaseBackup', 'automationLog']) });
+    } catch (error) {
+      try { audit(request, { action: 'database_backup_result', target_type: 'database', target_id: destination,
+        success: false, summary: '完整資料庫備份失敗', after_data: { operationId: destination, status: 'error' } });
+        notify(request, ['databaseBackup']);
+      } catch { /* Preserve the original backup error. */ }
+      throw error;
     } finally {
       pendingDirectories.delete(downloadDirectory);
       if (downloadDirectory && !published) removeOwnedDirectory(downloadDirectory);

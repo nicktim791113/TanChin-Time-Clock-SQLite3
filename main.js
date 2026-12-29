@@ -949,7 +949,7 @@ async function executeAutomationTask(task) {
             }
         }
         
-        dbModule.addAutomationLog({ timestamp: Date.now(), message, status });
+        dbModule.addAutomationLog({ timestamp: Date.now(), message, status, taskId: task.id });
         log.info(message);
 
         if (mainWindow) {
@@ -963,7 +963,7 @@ async function executeAutomationTask(task) {
 
     } catch (error) {
         log.error('Automation task execution failed:', error);
-        dbModule.addAutomationLog({ timestamp: Date.now(), message: `任務失敗: ${error.message}`, status: 'error' });
+        dbModule.addAutomationLog({ timestamp: Date.now(), message: `任務失敗: ${error.message}`, status: 'error', taskId: task.id });
         if (mainWindow) {
             mainWindow.webContents.send('data-updated', { type: 'automationLog' });
         }

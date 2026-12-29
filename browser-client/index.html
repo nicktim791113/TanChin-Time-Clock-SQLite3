@@ -48,6 +48,7 @@
     <link rel="stylesheet" href="./employee-workbench.css?v=20261216-v1631">
     <link rel="stylesheet" href="./employee-requests.css?v=20261216-v1631">
     <link rel="stylesheet" href="./back-to-top.css?v=20261216-v1631">
+    <link rel="stylesheet" href="./notifications.css?v=1">
     <!-- endbundle -->
 </head>
 <body>
@@ -127,6 +128,10 @@
                         <span id="dashboard-identity-pill" class="identity-pill hidden" aria-live="polite"></span>
                         <button id="dashboard-help-btn" class="outline-btn hidden" type="button">說明</button>
                         <select id="workspace-switch" class="hidden" aria-label="切換工作台"></select>
+                        <button id="nc-bell" class="outline-btn" type="button" aria-label="個人通知中心" aria-controls="nc-panel" aria-expanded="false" hidden>
+                            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 18h16c-2-2-2-5-2-8a6 6 0 0 0-12 0c0 3 0 6-2 8ZM10 21q2 2 4 0M12 2v2"/></svg>
+                            <span id="nc-unread" hidden></span><span id="nc-tasks" hidden></span>
+                        </button>
                         <button id="personal-account-btn" class="outline-btn hidden" type="button">個人帳號</button>
                         <button id="logout-btn" class="ghost-btn" type="button">登出</button>
                     </div>
@@ -137,6 +142,8 @@
         </main>
     </div>
 
+    <aside id="nc-panel" aria-label="個人通知中心" hidden></aside>
+    <div id="nc-tip" role="status" hidden></div>
     <audio id="browser-audio-player" preload="none"></audio>
     <div id="dashboard-help-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="dashboard-help-title">
         <div class="modal-card">
@@ -212,6 +219,7 @@
     <script src="./workbench-help.js?v=20261216-v1631" defer></script>
     <script src="./admin-shell.js?v=20261216-v1631" defer></script>
     <script src="./release-notes.js?v=20261216-v1631" defer></script>
+    <script src="./notifications.js?v=1" defer></script>
     <!-- endbundle -->
 </body>
 </html>

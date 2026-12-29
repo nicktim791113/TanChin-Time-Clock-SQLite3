@@ -203,6 +203,8 @@ async function rcLoad(kind) {
     const sequence = ++current.sequence;
     current.loading = true; current.error = ''; rcPaint(kind);
     const params = new URLSearchParams({ month: current.month, scope: current.scope, page: current.page, ...current.filters });
+    const focusRequest = current.focusRequest;
+    if (focusRequest) { params.set('requestId', focusRequest); delete current.focusRequest; }
     if (current.view === 'calendar') params.set('date', current.date);
     if (current.scope === 'review' && current.view === 'all') {
         params.delete('startDate'); params.delete('endDate'); params.set('allDates', '1');
@@ -211,6 +213,12 @@ async function rcLoad(kind) {
         const result = await requestJson(`/api/browser/${rcAdmin() ? 'admin' : 'employee'}/${kind}/calendar?${params}`, { auth: true });
         if (identity !== requestCalendars.identity || token !== state.token || sequence !== current.sequence) return;
         current.data = result.calendar;
+        if (focusRequest && result.calendar.request) {
+            const detail = current.data.detail;
+            detail.records = [result.calendar.request];
+            Object.assign(detail, {page:1,totalPages:1,totalCount:1});
+            current.pending = false;
+        }
         if (rcAdmin() && typeof window !== 'undefined' && typeof window.dispatchEvent === 'function' && typeof CustomEvent === 'function') window.dispatchEvent(new CustomEvent('admin-request-calendar-loaded', { detail: { kind, month: current.month, monthCount: result.calendar.totalCount, unfilteredMonthCount: result.calendar.unfilteredMonthCount, rangeTotalCount: result.calendar.rangeTotalCount, ...result.calendar.range } }));
         current.page = result.calendar.detail.page; current.pending = false;
         current.employees = result.calendar.employees || [];
