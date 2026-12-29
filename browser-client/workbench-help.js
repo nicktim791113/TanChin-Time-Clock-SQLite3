@@ -478,6 +478,12 @@ function openWorkbenchHelp() {
     dialog.id = 'workbench-help-dialog'; dialog.className = 'wb-dialog wb-help-dialog'; dialog.setAttribute('aria-labelledby', 'wb-help-title');
     dialog.innerHTML = `<header class="wb-dialog-header"><div><h2 id="wb-help-title">${escapeHtml(title)} · 操作說明</h2><p>${escapeHtml(summary)}</p></div><button type="button" class="outline-btn" data-wb-close aria-label="關閉操作說明">關閉</button></header>
         <div class="wb-dialog-body"><section><h3>操作流程</h3><ol>${steps.map((s) => `<li>${escapeHtml(s)}</li>`).join('')}</ol></section>
+        ${document.getElementById('nc-bell')?.hidden === false ? `<section><h3>個人通知中心</h3>
+            <p>點工作台上方的鈴鐺。「與我有關」顯示個人結果，開啟一則可查看內容。用類別與「只看未讀」篩選，或按「全部已讀」清除目前已有的未讀標記。新消息仍會提醒。</p>
+            <p>「待我處理」列出你目前有權辦理的案件。閱讀消息不會完成審核。進入原單前，請先儲存或取消尚未完成的編輯。</p>
+            <p>主管批次代辦可選「查看整批」和「只看駁回」，點員工查原單後可「返回整批」。若職責已改派，請以最新待辦為準。</p>
+            <p>「提醒設定」可開關短暫提示及提示音，按「儲存設定」後跟隨帳號。關閉提示仍會顯示筆數。提示音預設關閉，開啟後需先與頁面互動。</p>
+        </section>` : ''}
         <section><h3>常見問題與影響範圍</h3>${questions.map((s) => `<p>${escapeHtml(s)}</p>`).join('')}</section>
         <section><div class="wb-help-tools"><h3>本頁欄位與按鈕 <small>${controls.length} 項</small></h3><input type="search" aria-label="搜尋操作說明" placeholder="搜尋欄位或按鈕"></div><p class="helper-text">依目前子頁與權限列出操作；同類人員列按鈕合併說明。展開其他區塊後可重新開啟查看。</p>
         <dl class="wb-help-controls">${controls.map((c) => `<div data-wb-help-entry><dt><small>${c.kind}${c.required ? ' · 必填' : ''}${c.disabled ? ' · 目前停用' : ''}</small>${escapeHtml(c.label)}</dt><dd>${escapeHtml(c.description)}${c.options ? `<small>選項：${escapeHtml(c.options)}</small>` : ''}${c.disabled ? '<small>目前條件或權限不允許操作；請先核對前置選項。</small>' : ''}</dd></div>`).join('')}</dl><p class="wb-help-empty" hidden>沒有符合的欄位或按鈕。</p></section></div>`;
