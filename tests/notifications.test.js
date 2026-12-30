@@ -193,9 +193,18 @@ test('reissued employee number cannot receive, open or withdraw earlier applicat
     const token=current.token;
     assert.deepEqual((await api('/notifications',token)).preferences,{reminders:true,sound:false});
     assert.equal((await call('/employee/overtime/withdraw',token,{requestId:id})).http,403);
-    await api('/employee/overtime/supervisor-decision',reviewer,{requestId:id,decision:'approved',comment:'old decision'});
-    assert.equal(db.getOvertimeRequestById(id).status,'approved');
-    assert.ok(!(await api('/notifications',token)).items.some(i=>i.target.id===id));
+    // Neither a fresh preview nor a decision may transfer the former employee's pending request.
+    const attempt = {requestId:id,decision:'approved',comment:'old decision'};
+    assert.equal((await call('/employee/overtime/supervisor-decision',reviewer,{...attempt,previewDecision:true})).http,409);
+    assert.equal((await call('/employee/overtime/supervisor-decision',reviewer,{...attempt,decisionConfirmation:'stale'})).http,409);
+    assert.equal(db.getOvertimeRequestById(id).status,'pending_supervisor');
+    // Replay a late event for an actual decision made before removal, so the notification
+    // privacy check still runs even though the pending old request cannot be approved now.
+    assert.equal(db.getOvertimeRequestById(f.selfId).status,'approved');
+    db.addAuditLog({timestamp:Date.now(),actor_id:'D001',role:'employee',action:'approve',
+        target_type:'overtime_request',target_id:f.selfId,success:true,summary:'QA late former decision',
+        after_data:{decision:'approved',comment:'old decision'}});
+    assert.ok(!(await api('/notifications',token)).items.some(i=>[id,f.selfId].includes(i.target.id)));
     for (const [kind,requestId] of [['leave',f.leave.requestIds[0]],['overtime',id],['overtime',f.selfId]]) {
         const link='/employee/'+kind+'/calendar?month='+month+'&requestId='+requestId;
         assert.equal((await call(link,token)).http,404);
