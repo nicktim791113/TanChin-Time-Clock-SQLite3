@@ -251,6 +251,11 @@ test('annual report help follows management tabs and the direct leave entry with
     assert.match(direct.run('workbenchHelpContext(false).topic[3].join()'), /未建帳.*—.*不可當成 0/);
     const hidden = loadHelp({ salaryVisible: false, section: 'reports', annualTab: 'automation', annualVisible: false });
     assert.equal(hidden.run('workbenchHelpContext(false).topic[0]'), '考勤報表');
+    for (const h of [direct, managed]) {
+        assert.match(h.run('workbenchHelpContext(false).topic[2].join()'), /全年特休預估.*匯出預估 Excel/);
+        assert.match(annualDescription(h, { dataset: { alfAction: 'open' } }), /無須啟用或建帳/);
+        assert.match(annualDescription(h, { dataset: { alfAction: 'xlsx' } }), /取得日期明細/);
+    }
     assert.match(annualDescription(direct, { dataset: { alrFilter: 'asOf' } }), /目前可用仍是當前帳務/);
     assert.match(annualDescription(direct, { selectors: ['button[type="submit"]'], form: '[data-alr-form]' }), /只讀取.*不入帳/);
     assert.match(annualDescription(direct, { dataset: { alrAction: 'xlsx' } }), /已查詢條件.*精確分數/);

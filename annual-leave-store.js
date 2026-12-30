@@ -780,7 +780,18 @@ function createAnnualLeaveStore(sql, addAuditLog, options = {}) {
             sql.prepare('DELETE FROM employee_service_periods WHERE employee_id=?').run(employeeId);
         }
     }
-    const store = { state, revision, today, policies, savePolicy, reviseUnusedPolicy, saveService, rehire, assertRoster: employment.assertRoster, employeeView, balances: balanceRows, reconcile, removeEmployees,
+    // A single consistent read of active employment terms and fixed grants.
+    // Do not reconcile charges, scan requests or deserialize archived account data.
+    const forecastInputs = sql.transaction(() => {
+        const active = accounts();
+        return {
+            today: today(), employees: staff(), policies: policies(), services: services(),
+            accounts: active,
+            lots: active.flatMap((a) => lotsFor(a.id).map((lot) => ({ ...lot, employeeId: a.employeeId }))),
+            employmentHistory: sql.prepare('SELECT DISTINCT employee_id AS employeeId FROM annual_leave_employment_history').all()
+        };
+    });
+    const store = { state, forecastInputs, revision, today, policies, savePolicy, reviseUnusedPolicy, saveService, rehire, assertRoster: employment.assertRoster, employeeView, balances: balanceRows, reconcile, removeEmployees,
         isPriorEmploymentGrant: (employeeId, typeId, requestedYear) => employment.history(employeeId).some((h) => h.rehireDate < `${Number(requestedYear) + 1}-01-01` && (h.accounts.some((v) => v.account.leaveTypeId === typeId) || h.legacyEntitlements?.some((r) => r.leave_type_id === typeId) || typeId === 'annual')),
         isManaged: (employeeId, typeId, requestedYear) => accounts().some((a) => a.employeeId === employeeId && a.leaveTypeId === typeId && a.cutoverDate < `${Number(requestedYear) + 1}-01-01`) || employment.history(employeeId).some((h) => h.rehireDate < `${Number(requestedYear) + 1}-01-01` && (h.accounts.some((v) => v.account.leaveTypeId === typeId) || h.legacyEntitlements?.some((r) => r.leave_type_id === typeId) || typeId === 'annual')),
         grantPreview: (body, ctx) => preview('grant', body, ctx), grantConfirm: (body, audit, ctx) => confirm('grant', body, audit, ctx),

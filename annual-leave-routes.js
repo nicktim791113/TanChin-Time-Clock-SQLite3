@@ -127,6 +127,26 @@ function attachAnnualLeaveRoutes(server, { db, requireSession, hasPermission, au
             response.json({success:true,report:data});
         }));
     }
+    // Both endpoints read the same projection. Reject a download if the visible
+    // result has changed since the user selected the year. No preview is saved.
+    for (const ext of ['', '.xlsx']) {
+        server.get(root + '/forecast' + ext, requireSession, permit('view'), handle((request, response) => {
+            const { year, digest } = request.query;
+            if (!year) fail('請選擇預估年度。');
+            if (ext && (typeof digest !== 'string' || !/^[a-f0-9]{64}$/.test(digest))) {
+                fail('請先查詢全年特休預估，再匯出。');
+            }
+            const { forecast } = require('./annual-leave-forecast');
+            const data = forecast(db, { year: readYear(year) });
+            const current = crypto.createHash('sha256').update(JSON.stringify(data)).digest('hex');
+            if (ext) {
+                if (current !== digest) fail('預估結果已變更，請重新查詢後再匯出。', 409);
+                const { forecastWorkbook } = require('./annual-leave-forecast-workbook');
+                return excel(response, 'annual-forecast-' + data.year, forecastWorkbook(data));
+            }
+            response.json({ success: true, forecast: { ...data, digest: current } });
+        }));
+    }
     server.get(root+'/qualification',requireSession,permit('policyManage'),handle((request,response)=>{
         response.json({success:true,qualification:store().automation.qualification(request.query.employeeId)});
     }));
