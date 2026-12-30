@@ -572,3 +572,37 @@ test('source sheet separates expired, current, future and archived balances for 
     );
     assert.equal(ws['!autofilter'].ref, 'A1:Q' + rows.length);
 });
+
+test('both current and archived settlements have summable hours and an exact value in column K', () => {
+    const XLSX = require('xlsx');
+    const settlement = (id, amount) => ({
+        id,
+        employeeId: '0001',
+        allocationId: id + '-source',
+        amount: q(amount),
+        status: 'wage_pending',
+    });
+    const data = fixture({
+        closures: [settlement('current', '98/3')],
+        employmentHistory: [
+            {
+                employeeId: '0001',
+                accounts: [{ closures: [settlement('old', '80')] }],
+            },
+        ],
+    });
+    const sheet = XLSX.read(workbook(report(data, { year: 2025 })), { type: 'buffer' }).Sheets['逐人來源明細'];
+    const rows = XLSX.utils.sheet_to_json(sheet, { header: 1, defval: null });
+    for (const [label, id, value, exact] of [
+        ['結算', 'current', 98 / 3, '98/3'],
+        ['封存結算', 'old', 80, '80/1'],
+    ]) {
+        const i = rows.findIndex((row) => row[3] === label && row[4] === id);
+        assert.ok(i > 0);
+        const cell = sheet['K' + (i + 1)];
+        assert.equal(cell.t, 'n', label);
+        assert.equal(cell.v, value);
+        assert.equal(cell.c[0].t, exact);
+        assert.equal(rows[i][14], id + '-source');
+    }
+});
