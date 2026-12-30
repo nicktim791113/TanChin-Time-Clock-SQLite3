@@ -145,6 +145,8 @@ $projectFiles = @(
     "request-history.js",
     "review-supervisors.js",
     "review-workflow.js",
+    "review-departments.js",
+    "review-confirmation.js",
     "dashboard-metrics.js",
     "leave-entitlements.js",
     "leave-usage.js",

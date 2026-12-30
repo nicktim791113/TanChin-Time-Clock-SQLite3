@@ -150,19 +150,21 @@ test('precise annual source allocations consume only selected dates and roll bac
     assert.equal(compare(store.balances(['E1'], 2026)[0].exact.usedHours, '0'), 0);
 });
 
-test('upgrade adds only the legacy marker without changing historical dates, hours or accounting allocations', (t) => {
+test('upgrade keeps historical dates, hours and accounting allocations and leaves department snapshots empty', (t) => {
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'tanchin-selection-migration-')), databasePath = path.join(directory, 'old.db');
     db.init(databasePath);
     db.createLeaveRequest({ id: 'old', employee_id: 'old-person', leave_type_id: 'personal', start_at: at('2026-10-23T09:00'), end_at: at('2026-10-26T18:00'),
         duration_hours: 16, reason: 'Original historical range', status: 'approved', supervisor_id: null, created_at: 1, updated_at: 1 });
     db.close();
     const sql = new Database(databasePath);
-    sql.exec('ALTER TABLE leave_requests DROP COLUMN date_selection_mode');
+    sql.exec('ALTER TABLE leave_requests DROP COLUMN date_selection_mode; ALTER TABLE leave_requests DROP COLUMN request_department_id; ALTER TABLE leave_requests DROP COLUMN request_department_name');
     sql.prepare('INSERT INTO leave_entitlement_charges VALUES (?, ?, ?)').run('old', '2026-10-23', 1600);
     const before = sql.prepare('SELECT * FROM leave_requests WHERE id=?').get('old'), charges = sql.prepare('SELECT * FROM leave_entitlement_charges').all();
     t.after(() => { sql.close(); db.close(); fs.rmSync(directory, { recursive: true, force: true }); });
     db.init(databasePath);
-    const after = db.getLeaveRequestById('old'), { date_selection_mode, daily_hours, ...original } = after;
+    const after = db.getLeaveRequestById('old'), { date_selection_mode, daily_hours, requestDepartmentId, requestDepartmentName,
+        request_department_id, request_department_name, ...original } = after;
+    assert.deepEqual([requestDepartmentId, requestDepartmentName, request_department_id, request_department_name], ['', '', '', '']);
     assert.equal(date_selection_mode, 'legacy_range'); assert.deepEqual(daily_hours, []); assert.deepEqual(original, before);
     assert.deepEqual(sql.prepare('SELECT * FROM leave_entitlement_charges').all(), charges);
     assert.equal(getLeaveDateSegments(after).length, 4);

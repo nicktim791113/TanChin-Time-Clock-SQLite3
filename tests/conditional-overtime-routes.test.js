@@ -1,3 +1,4 @@
+const { fetchConfirmedReview } = require('./fixtures/confirmed-review');
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const Database = require('better-sqlite3');
@@ -11,8 +12,8 @@ test('conditional overtime HTTP enforces independent review, scopes, preview ack
     db.saveLeaveApprovalRoutes([{ department: '*', supervisor_id: 'A001', enabled: true }]);
     const grants = db.getSupervisors(), audit = entry => ({ ...entry, actor_id: 'fixture', actor_role: 'system' });
     grants.saveAssignments({ employeeId: 'E001', supervisorIds: ['A001'], reason: 'Fixture authorization', revision: grants.assignmentsState().employees.find(e => e.id === 'E001').revision }, audit);
-    async function api(route, token, body) {
-        const r = await fetch(url + '/api/browser' + route, { method: body === undefined ? 'GET' : 'POST',
+    async function api(route, token, body, raw = false) {
+        const r = await (raw ? fetch : fetchConfirmedReview)(url + '/api/browser' + route, { method: body === undefined ? 'GET' : 'POST',
             headers: { 'Content-Type':'application/json', ...(token ? { Authorization:'Bearer '+token } : {}) }, ...(body === undefined ? {} : { body:JSON.stringify(body) }) });
         return { status:r.status, ...await r.json() };
     }
@@ -89,7 +90,7 @@ test('conditional overtime HTTP enforces independent review, scopes, preview ack
     const firstReview = (await api('/dashboard',manager)).dashboard.overtime.supervisorQueue.find(row=>row.id===id);
     assert.match(firstReview.additionalReview.supervisorNotice,/同週平日有適用請假，請確實查核加班工作內容/);
     assert.deepEqual(firstReview.additionalReview.triggerDates,['2026-11-09']);
-    assert.equal((await api(base+'/'+id+'/decision',extra,{revision:detail.revision,decision:'approved',comment:'Too early',confirm:true})).status,403);
+    assert.equal((await api(base+'/'+id+'/decision',extra,{revision:detail.revision,decision:'approved',comment:'Too early',confirm:true}, true)).status,403);
     assert.equal((await api('/employee/overtime/supervisor-decision',manager,{requestId:id,decision:'approved',comment:'First review'})).status,200);
     assert.equal(db.getOvertimeRequestById(id).status,'pending_additional');
     const ready = await api(base+'/inbox',extra);
@@ -102,11 +103,18 @@ test('conditional overtime HTTP enforces independent review, scopes, preview ack
     assert.equal(dash.supervisorReview.canUse,true);assert.equal(dash.overtime.additionalQueueCount,1);
     detail = db.getConditionalOvertimeReview().detail(id);
     const decision = {revision:detail.revision,decision:'approved',comment:'Independent review',confirm:true};
-    for (const token of [employee,manager,backup]) assert.equal((await api(base+'/'+id+'/decision',token,decision)).status,403);
+    const reviewInfo = await api(base+'/'+id+'/history',extra);
+    assert.equal(reviewInfo.departmentNotice.code, 'missing');
+    assert.match(reviewInfo.departmentNotice.message, /未填加班部門/);
+    assert.ok(reviewInfo.decisionConfirmation);
+    assert.equal((await api(base+'/'+id+'/history',backup)).decisionConfirmation, undefined);
+    assert.equal((await api(base+'/'+id+'/decision',extra,decision,true)).status,409);
+    assert.equal(db.getOvertimeRequestById(id).status,'pending_additional');
+    for (const token of [employee,manager,backup]) assert.equal((await api(base+'/'+id+'/decision',token,decision, true)).status,403);
     assert.equal((await api(base+'/'+id+'/decision',extra,{...decision,comment:''})).status,400);
     assert.equal((await api(base+'/'+id+'/decision',extra,decision)).status,200);
     assert.equal(db.getOvertimeRequestById(id).status,'approved');
-    assert.equal((await api(base+'/'+id+'/decision',extra,decision)).status,409);
+    assert.equal((await api(base+'/'+id+'/decision',extra,decision, true)).status,409);
     const history = await api(base+'/'+id+'/history',employee);
     assert.ok(history.history.length >= 3);assert.ok(history.history.some(e=>e.action==='decision'));
     assert.ok(!JSON.stringify(history).includes('PRIVATE medical'));
@@ -214,7 +222,7 @@ test('conditional overtime HTTP enforces independent review, scopes, preview ack
             [paperPath+'/correct',{...paper,requestId:paperRow.id,reason:'Simulated edit'}],
             [paperPath+'/cancel',{requestId:paperRow.id}],
             ['/admin/leave/final-decision',{requestId:pending.id,decision:'approved',comment:'Simulated review'}]
-        ]) assert.equal((await api(path,developer,body)).status,403,path);
+        ]) assert.equal((await api(path,developer,body, true)).status,403,path);
         assert.deepEqual(db.queryLeaveRequests({employeeId:'E001',limit:null}),leaveBefore);
         assert.deepEqual(db.getConditionalOvertimeReview().detail(overtime.id),reviewBefore);
         await stop();
@@ -241,9 +249,9 @@ test('conditional overtime HTTP enforces independent review, scopes, preview ack
         const row = db.queryOvertimeRequests({ employeeId: 'E001', limit: null }).find(item => item.start_at === at('2027-01-23', '08:20'));
         const inboxRecord = async token => (await api(base + '/inbox', token)).records.find(item => item.id === row.id);
         const vote = token => api('/employee/overtime/supervisor-decision', token, { requestId: row.id, decision: 'approved', comment: 'Fixture verified work' });
-        const decide = (token, record) => api(base + '/' + row.id + '/decision', token, {
+        const decide = (token, record, raw = false) => api(base + '/' + row.id + '/decision', token, {
             revision: record.additionalReview.revision, decision: 'approved', comment: 'Fixture independent review', confirm: true
-        });
+        }, raw);
 
         const primaryWaiting = await inboxRecord(extra);
         assert.equal(primaryWaiting.status, 'pending_supervisor');
@@ -251,7 +259,7 @@ test('conditional overtime HTTP enforces independent review, scopes, preview ack
         const backupStandby = await inboxRecord(backup);
         assert.equal(backupStandby.additionalReview.isBackupViewer,true);
         assert.equal(backupStandby.additionalReview.canReview,false);
-        assert.equal((await decide(extra, primaryWaiting)).status, 403);
+        assert.equal((await decide(extra, primaryWaiting, true)).status, 403);
         assert.equal((await vote(extra)).status, 200);
 
         assert.equal(await inboxRecord(extra), undefined);
@@ -259,14 +267,14 @@ test('conditional overtime HTTP enforces independent review, scopes, preview ack
         assert.equal(backupWaiting.status, 'pending_supervisor');
         assert.equal(backupWaiting.additionalReview.canReview, false);
         assert.deepEqual(backupWaiting.additionalReview.eligibleReviewerIds, ['D001']);
-        assert.equal((await decide(backup, backupWaiting)).status, 403);
+        assert.equal((await decide(backup, backupWaiting, true)).status, 403);
         assert.equal((await vote(manager)).status, 200);
 
         assert.equal(await inboxRecord(extra), undefined);
         const backupReady = await inboxRecord(backup);
         assert.equal(backupReady.status, 'pending_additional');
         assert.equal(backupReady.additionalReview.canReview, true);
-        assert.equal((await decide(extra, backupReady)).status, 403);
+        assert.equal((await decide(extra, backupReady, true)).status, 403);
         assert.equal((await decide(backup, backupReady)).status, 200);
         assert.equal(db.getOvertimeRequestById(row.id).status, 'approved');
     });
@@ -318,7 +326,7 @@ test('conditional overtime HTTP enforces independent review, scopes, preview ack
         assert.equal(pending.additionalReview.canReview, true);
         assert.deepEqual(pending.additionalReview.eligibleReviewerIds, ['D001']);
         const review = {revision:pending.additionalReview.revision, decision:'approved', comment:'Independent backup review', confirm:true};
-        assert.equal((await api(base+'/'+row.id+'/decision',extra,review)).status,403);
+        assert.equal((await api(base+'/'+row.id+'/decision',extra,review, true)).status,403);
         assert.equal((await api(base+'/'+row.id+'/decision',backup,review)).status,200);
         assert.equal(db.getOvertimeRequestById(row.id).status,'approved');
     });

@@ -241,7 +241,7 @@
                     row=result.proxy.calendar.detail.records.find(r=>r.id===id);
                 }
                 if(!row) throw new Error('目前權限或查詢期間內已找不到原申請。');
-                html=erFullRecord(kind,{...row,calendarActions:{}});
+                html=`<p class="er-note">以下為目前權限下重新讀取的原申請，所屬部門與本次申請部門分別顯示。</p>`+erFullRecord(kind,{...row,calendarActions:{}});
             }
             if(targetIdentity!==identity || panel.hidden || action!==actionId) return;
             detail={target:t,parent:detail?.members?detail:null};

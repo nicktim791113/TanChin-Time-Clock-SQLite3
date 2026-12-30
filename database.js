@@ -10,6 +10,7 @@ const { createBrowserPunchPermissionStore } = require('./browser-punch-permissio
 const { createEmployeeBrowserSettingsStore } = require('./employee-browser-settings');
 const { createRequestHistoryStore } = require('./request-history');
 const { createReviewSupervisorStore } = require('./review-supervisors');
+const { createReviewDepartmentStore } = require('./review-departments');
 const { createLeaveEntitlementStore } = require('./leave-entitlements');
 const { createAnnualLeaveStore } = require('./annual-leave-store');
 const { createApprovedCorrectionStore } = require('./approved-request-corrections');
@@ -31,6 +32,7 @@ let browserPunchPermissions = null;
 let employeeBrowserSettings = null;
 let requestHistory = null;
 let reviewSupervisors = null;
+let reviewDepartments = null;
 let leaveEntitlements = null;
 let annualLeave = null;
 let approvedCorrections = null;
@@ -542,6 +544,7 @@ function init(dbFilePath) {
   employeeBrowserSettings = createEmployeeBrowserSettingsStore(db, (entry) => addAuditLog(entry));
   requestHistory = createRequestHistoryStore(db, (entry) => addAuditLog(entry));
   reviewSupervisors = createReviewSupervisorStore(db, (entry) => addAuditLog(entry));
+  reviewDepartments = createReviewDepartmentStore(db, (entry) => addAuditLog(entry));
   leaveEntitlements = createLeaveEntitlementStore(db, (entry) => addAuditLog(entry));
   annualLeave = createAnnualLeaveStore(db, (entry) => addAuditLog(entry));
   leaveEntitlements.setAnnualProvider(annualLeave);
@@ -770,6 +773,10 @@ const saveEmployees = (employees) => {
         annualLeave?.removeEmployees(removedIds);
         leaveEntitlements?.removeEmployees(removedIds);
         reviewSupervisors?.removeEmployees(removedIds);
+        const today = new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Taipei' });
+        reviewDepartments?.removeEmployees([...removedIds,
+            ...all('SELECT id FROM employees WHERE termination_date <> ? AND termination_date <= ?', '', today).map(e => e.id),
+            ...employees.filter(e => e.termination_date && e.termination_date <= today).map(e => String(e.id).trim())]);
         reviewWorkflow?.removeEmployees(removedIds);
         dashboardMetrics?.removeEmployees(removedIds);
         employeeBrowserSettings?.removeEmployees(removedIds);
@@ -788,6 +795,7 @@ const deleteAllEmployees = () => db.transaction(() => {
     annualLeave?.removeEmployees(all('SELECT id FROM employees').map((row) => row.id));
     leaveEntitlements?.removeEmployees(all('SELECT id FROM employees').map((row) => row.id));
     reviewSupervisors?.removeEmployees(all('SELECT id FROM employees').map((row) => row.id));
+    reviewDepartments?.removeEmployees(all('SELECT id FROM employees').map((row) => row.id));
     reviewWorkflow?.removeEmployees(all('SELECT id FROM employees').map((row) => row.id));
     dashboardMetrics?.removeEmployees(all('SELECT id FROM employees').map((row) => row.id));
     employeeBrowserSettings?.removeEmployees(all('SELECT id FROM employees').map((row) => row.id));
@@ -1093,6 +1101,8 @@ const saveLeaveApprovalRoutes = (routes = []) => {
 function mapLeaveRequestRow(row) {
     return {
         ...row,
+        requestDepartmentId: row.request_department_id || '',
+        requestDepartmentName: row.request_department_name || '',
         duration_hours: Number(row.duration_hours || 0),
         date_selection_mode: row.date_selection_mode || LEGACY_RANGE,
         daily_hours: [EXPLICIT_DATES, EXPLICIT_SEGMENTS].includes(row.date_selection_mode) ? leaveEntitlements.charges(row.id) : [],
@@ -1127,6 +1137,8 @@ function replaceLeaveSegments(request) {
 }
 
 const createLeaveRequest = (request) => {
+    const departmentSnapshot = reviewDepartments.resolve(request.requestDepartmentId ?? request.request_department_id);
+    request = { ...request, request_department_id: departmentSnapshot.requestDepartmentId, request_department_name: departmentSnapshot.requestDepartmentName };
     request = assignLeaveSegmentIds({ ...request, ...normalizeLeaveDateSelection(request) }, null, true);
     const charges = Object.hasOwn(request, 'explicit_duration_hours') || request.daily_hours ?
         leaveEntitlements.allocation(request, request.daily_hours, request.explicit_duration_hours ?? request.duration_hours) : [];
@@ -1136,13 +1148,13 @@ const createLeaveRequest = (request) => {
             reason, status, supervisor_id, supervisor_decision, supervisor_comment,
             supervisor_decided_at, admin_decision_by, admin_comment, admin_decided_at,
             approval_mode, paper_no, paper_approved_by, paper_comment,
-            corrected_from_request_id, created_at, updated_at
+            corrected_from_request_id, created_at, updated_at, request_department_id, request_department_name
         ) VALUES (
             @id, @employee_id, @applicant_id, @applicant_role, @proxy_reason, @leave_type_id, @start_at, @end_at, @duration_hours, @date_selection_mode,
             @reason, @status, @supervisor_id, @supervisor_decision, @supervisor_comment,
             @supervisor_decided_at, @admin_decision_by, @admin_comment, @admin_decided_at,
             @approval_mode, @paper_no, @paper_approved_by, @paper_comment,
-            @corrected_from_request_id, @created_at, @updated_at
+            @corrected_from_request_id, @created_at, @updated_at, @request_department_id, @request_department_name
         )
     `);
     const insertStep = db.prepare(`
@@ -1506,6 +1518,8 @@ const updatePaperLeaveRequest = ({ requestId, updates, auditLog }) => db.transac
 function mapOvertimeRequestRow(row) {
     return {
         ...row,
+        requestDepartmentId: row.request_department_id || '',
+        requestDepartmentName: row.request_department_name || '',
         duration_hours: Number(row.duration_hours || 0),
         break_minutes: row.break_minutes == null ? null : Number(row.break_minutes),
         additionalReview: conditionalOvertimeReview?.detail(row.id) ?? null
@@ -1513,6 +1527,8 @@ function mapOvertimeRequestRow(row) {
 }
 
 const createOvertimeRequest = (request) => {
+    const departmentSnapshot = reviewDepartments.resolve(request.requestDepartmentId ?? request.request_department_id);
+    request = { ...request, request_department_id: departmentSnapshot.requestDepartmentId, request_department_name: departmentSnapshot.requestDepartmentName };
     const breakSource = resolveOvertimeBreakSource(request.start_at, request.end_at, request.break_minutes, request.break_source);
     if (request.break_minutes != null) {
         const calculated = calculateOvertimePeriod(request.start_at, request.end_at, { breakMinutes: request.break_minutes });
@@ -1524,13 +1540,13 @@ const createOvertimeRequest = (request) => {
             duration_hours, break_minutes, break_source, reason, status, supervisor_id, supervisor_decision,
             supervisor_comment, supervisor_decided_at, approval_mode, paper_no,
             paper_approved_by, paper_comment, corrected_from_request_id, created_at,
-            updated_at
+            updated_at, request_department_id, request_department_name
         ) VALUES (
             @id, @employee_id, @applicant_id, @applicant_role, @proxy_reason, @start_at, @end_at,
             @duration_hours, @break_minutes, @break_source, @reason, @status, @supervisor_id, @supervisor_decision,
             @supervisor_comment, @supervisor_decided_at, @approval_mode, @paper_no,
             @paper_approved_by, @paper_comment, @corrected_from_request_id, @created_at,
-            @updated_at
+            @updated_at, @request_department_id, @request_department_name
         )
     `);
     const insertStep = db.prepare(`
@@ -2530,6 +2546,8 @@ module.exports = {
   getBrowserPunchPermissions: () => browserPunchPermissions,
   getRequestHistory: () => requestHistory,
   getReviewSupervisors: () => reviewSupervisors,
+  getReviewDepartments: () => reviewDepartments,
+  get reviewDepartments() { return reviewDepartments; },
   getLeaveEntitlements: () => leaveEntitlements,
   getAnnualLeave: () => annualLeave,
   getApprovedCorrections: () => approvedCorrections,

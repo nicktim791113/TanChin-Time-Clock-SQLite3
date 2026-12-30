@@ -1,48 +1,71 @@
 'use strict';
-const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
-const {test}=require('node:test');
-const app=fs.readFileSync(require.resolve('../browser-client/app.js'),'utf8');
-const helpers=app.slice(app.indexOf('function requestReviewSubmitter('),app.indexOf('function renderEmployeeLeaveRequestRows('));
-const esc=x=>String(x??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;');
-function fixture(){const calls=[],prompts=[];const context=vm.createContext({state:{token:'one',dashboard:{role:'employee',user:{id:'A1'}}},escapeHtml:esc,window:{confirm:text=>{prompts.push(text);return false;}},requestJson:async(url,options)=>{calls.push({url,options});return {data:{dashboard:{}},message:'ok'};},renderDashboard(){},renderLeaveDaysSummary:()=>'',renderRequestReviewProgress:()=>'',setMessage(){},ui:{dashboardMessage:{}},document:{addEventListener(){},getElementById(){return null;}},renderEmployeeWorkspaceItems:()=>[],getWorkspaceSubnavItemPanelHtml(){},getAdminPaperRequest(){},postRenderSetup(){},handleDashboardClick(){},handleLogout(){},handleRealtimeSyncMessage(){},workspaceSubnavConfigs:{admin:{leave:{groups:[{items:[{id:'records'}]}]},overtime:{groups:[{items:[{id:'records'}]}]}}}});vm.runInContext(helpers,context);return {context,calls,prompts,run:s=>vm.runInContext(s,context)};}
-function branch(kind){const start=app.indexOf(`        if (action === "${kind}-supervisor-decision") {`),end=app.indexOf('\n        }',start)+10;assert.ok(start>0&&end>start);return `async function decide(actionTarget){const action=actionTarget.dataset.action;${app.slice(start,end)}}`;}
-function button(kind,id='OTHER',decision='approved'){const comment={value:'Keep this draft note'};return {comment,dataset:{id:'REQ',action:kind+'-supervisor-decision',decision,reviewSubmitterId:id},closest:()=>({querySelector:()=>comment})};}
-for(const kind of ['leave','overtime'])test(kind+' actual supervisor handler cancels without posting or clearing notes; rejection skips prompt',async()=>{
- const f=fixture();f.run(branch(kind));const b=button(kind);f.context.b=b;await f.run('decide(b)');assert.equal(f.calls.length,0);assert.equal(b.comment.value,'Keep this draft note');assert.deepEqual(f.prompts,[`此${kind==='leave'?'請假':'加班'}不是由您申請，確認要由您核准嗎?`]);
- f.context.window.confirm=()=>true;await f.run('decide(b)');assert.equal(f.calls.length,1);assert.equal(f.calls[0].options.body.comment,'Keep this draft note');assert.equal(f.calls[0].options.body.requestId,'REQ');
- f.context.b=button(kind,'OTHER','rejected');f.context.window.confirm=()=>{throw Error('Reject must not prompt');};await f.run('decide(b)');assert.equal(f.calls.length,2);assert.equal(f.calls[1].options.body.decision,'rejected');
- f.context.b=button(kind,'A1');await f.run('decide(b)');assert.equal(f.calls.length,3);
- f.context.b=button(kind,'OTHER');f.context.window.confirm=()=>{f.context.state.token='new-session';return true;};await f.run('decide(b)');assert.equal(f.calls.length,3);
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const vm = require('node:vm');
+const { test } = require('node:test');
+const app = fs.readFileSync(require.resolve('../browser-client/app.js'), 'utf8');
+const source = fs.readFileSync(require.resolve('../browser-client/department-review.js'), 'utf8');
+function fixture({ code = 'mismatch', comment = '原因', identityChange = false } = {}) {
+    const calls = [], messages = [], timers = [], events = {};
+    let clock = 1000;
+    const confirm = { disabled: true, addEventListener(k, fn) { this[k] = fn; } };
+    const cancel = { addEventListener(k, fn) { this[k] = fn; } };
+    const input = { value: comment, focus() {} };
+    const panel = { isConnected: true, setAttribute() {}, contains() { return false; }, remove() { this.isConnected = false; }, querySelector(s) { return s.includes('-confirm]') ? confirm : cancel; } };
+    const button = { dataset: { id: 'R', decision: 'approved' }, disabled: false, focus() {}, closest() { return stack; } };
+    const stack = { append() {}, querySelector() { return input; }, querySelectorAll() { return [button]; } };
+    const context = vm.createContext({ state: { token: 's', dashboard: { role: 'employee', user: { id: 'A' } } }, Date: { now: () => clock }, setTimeout(fn) { timers.push(fn); }, escapeHtml: value => String(value).replaceAll('<', '&lt;'), document: { createElement: () => panel, addEventListener(k, fn) { events[k] = fn; } }, requestJson: async (url, options) => { calls.push({ url, body: options.body }); if (identityChange) context.state.token = 'new'; return options.body.previewDecision ? { decisionConfirmation: 'signed', departmentNotice: { code, message: '<提醒>', requestDepartmentName: '申請部門' }, employeeId: 'E', employeeName: '<員工>', effect: '下一關', startAt: '09:00', endAt: '10:00' } : { data: { dashboard: {} } }; }, renderDashboard() {}, reloadDashboard: async () => {}, setMessage(_host, text) { messages.push(text); }, ui: { dashboardMessage: {} } });
+    vm.runInContext(source, context);
+    return { context, calls, messages, panel, input, button, confirm, cancel, events, run: (kind = 'leave', role = 'supervisor') => context.departmentReviewDecision(button, kind, role), ready() { clock += 500; timers.forEach(fn => fn()); } };
+}
+for (const kind of ['leave', 'overtime']) test(kind + ' preview only then separate confirmation with 500ms guard and signed token', async () => {
+    const f = fixture(); await f.run(kind);
+    assert.equal(f.calls.length, 1); assert.equal(f.calls[0].body.previewDecision, true);
+    assert.match(f.panel.innerHTML, /仍要核准/); assert.match(f.panel.innerHTML, /&lt;提醒>/);
+    assert.doesNotMatch(f.panel.innerHTML, /<員工>/);
+    await f.confirm.click(); assert.equal(f.calls.length, 1);
+    f.ready(); await f.confirm.click(); assert.equal(f.calls.length, 2);
+    assert.equal(f.calls[1].body.decisionConfirmation, 'signed'); assert.equal(f.calls[1].body.previewDecision, undefined);
+    await f.confirm.click(); assert.equal(f.calls.length, 2);
 });
-test('submitter resolver uses proxy actor, self fallback and safe unknown identities',()=>{
- const f=fixture();f.context.row={employeeId:'E1',employeeName:'Worker',applicantId:'P1',applicantName:'<Proxy>',approval_mode:'supervisor_proxy'};
- assert.equal(f.run('requestReviewSubmitterText(row)'),'代辦人：<Proxy> P1');
- assert.match(f.run('requestReviewSubmitterAttributes(row)'),/data-review-submitter-id="P1"/);
- f.context.row={employeeId:'E1',employeeName:'Worker',approval_mode:'self_request'};assert.equal(f.run('requestReviewSubmitter(row).id'),'E1');
- f.context.row.approval_mode='supervisor_proxy';assert.equal(f.run('requestReviewSubmitter(row).id'),'');assert.match(f.run('requestReviewSubmitterText(row)'),/未記錄/);
+test('cancel and Escape preserve draft and allow another row; no decision post', async () => {
+    const f = fixture(); await f.run(); f.cancel.click(); assert.equal(f.input.value, '原因'); assert.equal(f.calls.length, 1); assert.equal(f.button.disabled, false);
+    await f.run(); f.events.keydown({ key: 'Escape', preventDefault() {} }); assert.equal(f.input.value, '原因'); assert.equal(f.calls.length, 2);
 });
-test('real calendar review rows and history details display escaped proxy names and bind actor to approve buttons',()=>{
- const f=fixture();f.run(fs.readFileSync(require.resolve('../browser-client/request-calendar.js'),'utf8'));
- f.context.row={id:'R',employeeId:'E1',employeeName:'Worker',applicantId:'P1',applicantName:'<Proxy>',approval_mode:'supervisor_proxy',status:'pending_supervisor',calendarActions:{review:'supervisor'}};
- f.run("state.employeeWorkspacePanel='supervisor-review';requestCalendars.identity='one/employee/A1';requestCalendars.reviewKind='leave'");
- for(const kind of ['leave','overtime']){f.context.kind=kind;f.run('requestCalendars.reviewKind=kind');const html=f.run('rcEntries(kind,{records:[row]})');assert.match(html,/代辦人：&lt;Proxy&gt; P1/);assert.match(html,/data-review-submitter-id="P1"/);assert.doesNotMatch(html,/<Proxy>/);f.context.row.status='approved';f.context.row.calendarActions={};assert.match(f.run('rcExpandedEntries(kind,{records:[row]})'),/代辦人：&lt;Proxy&gt; P1/);f.context.row.status='pending_supervisor';f.context.row.calendarActions={review:'supervisor'};}
+test('rejection requires nonblank reason and has ordinary confirmation without department warning', async () => {
+    const f = fixture({ comment: '   ' }); f.button.dataset.decision = 'rejected'; await f.run(); assert.equal(f.calls.length, 0);
+    f.input.value = '補件'; await f.run(); assert.match(f.panel.innerHTML, /確認駁回/); assert.doesNotMatch(f.panel.innerHTML, /role="alert"/);
+    f.ready(); await f.confirm.click(); assert.equal(f.calls[1].body.comment, '補件');
 });
-test('independent Saturday review shows submitter and cancelled approval retains decision draft without writing',async()=>{
- const f=fixture(),listeners={},content={innerHTML:'',removeAttribute(){}},error={textContent:''};
- const dialog={isConnected:true,setAttribute(){},querySelector:s=>s==='[data-cot-content]'?content:s==='[data-cot-error]'?error:{addEventListener(){}},querySelectorAll:()=>[],addEventListener:(name,fn)=>{listeners[name]=fn;},showModal(){},close(){},remove(){this.isConnected=false;}};
- Object.assign(f.context.document,{createElement:()=>dialog,body:{append(){}}});
- f.context.FormData=class{constructor(form){this.values=form.values;}get(k){return this.values[k];}has(k){return Boolean(this.values[k]);}};
- f.context.reloadDashboard=async()=>{};f.context.renderRequestReviewProgress=()=>'';
- f.context.requestJson=async(url,options)=>{if(options?.method==='POST'){f.calls.push({url,options});return {};}return {record:{id:'R',employeeId:'E1',employeeName:'Worker',applicantId:'P1',applicantName:'<Proxy>',approval_mode:'supervisor_proxy',additionalReview:{status:'pending',revision:'1',canReview:true,reviewerIds:[],evidence:[]}},canReview:true,history:[]};};
- f.run(fs.readFileSync(require.resolve('../browser-client/conditional-overtime.js'),'utf8'));
- await f.run("cotOpenReview('R')");assert.match(content.innerHTML,/代辦人：&lt;Proxy&gt; P1/);assert.equal(error.textContent,'');
- const form={values:{decision:'approved',reason:'Keep independent note',confirm:true},reportValidity:()=>true,hasAttribute:n=>n==='data-cot-decision'};
- await listeners.submit({preventDefault(){},target:form});assert.equal(f.calls.length,0);assert.equal(form.values.reason,'Keep independent note');assert.equal(f.prompts[0],'此加班不是由您申請，確認要由您核准嗎?');
- f.context.window.confirm=()=>true;f.context.requestJson=async(url,options)=>{f.calls.push({url,options});throw Error('Isolated retryable failure');};await listeners.submit({preventDefault(){},target:form});assert.equal(f.calls.length,1);assert.equal(f.calls[0].options.body.decision,'approved');assert.equal(form.values.reason,'Keep independent note');
- form.values.decision='rejected';f.context.window.confirm=()=>{throw Error('Reject must not prompt');};await listeners.submit({preventDefault(){},target:form});assert.equal(f.calls.length,2);assert.equal(f.calls[1].options.body.decision,'rejected');
+test('matched and management review show ordinary confirmation', async () => {
+    for (const [code, role] of [['matched', 'supervisor'], ['mismatch', 'admin']]) {
+        const f = fixture({ code }); await f.run('leave', role); assert.match(f.panel.innerHTML, /確認核准/); assert.doesNotMatch(f.panel.innerHTML, /仍要核准|role="alert"/);
+        if (role === 'admin') assert.equal(f.calls[0].url, '/api/browser/admin/leave/final-decision');
+    }
 });
-test('legacy supervisor review tables retain submitter identities and approval attributes for both kinds',()=>{
- const f=fixture();Object.assign(f.context,{getLeaveStatusBadge:()=>'',getOvertimeStatusBadge:()=>'',renderEmptyState:()=>''});
- f.context.rows=[{id:'R',employeeId:'E1',employeeName:'Worker',applicantId:'P1',applicantName:'<Proxy>',approval_mode:'supervisor_proxy'}];
- for(const name of ['renderEmployeeLeaveRequestRows','renderOvertimeRequestRows']){const start=app.indexOf('function '+name+'('),end=app.indexOf('\n}',start)+2;f.run(app.slice(start,end));const html=f.run(name+"(rows,{showEmployee:true,reviewMode:'supervisor'})");assert.match(html,/代辦人：&lt;Proxy&gt; P1/);assert.match(html,/data-review-submitter-id="P1"/);assert.doesNotMatch(html,/<Proxy>/);}
+test('edited note or changed session invalidates preview without posting decision', async () => {
+    const f = fixture(); await f.run(); f.ready(); f.input.value = '新原因'; await f.confirm.click(); assert.equal(f.calls.length, 1); assert.match(f.messages.at(-1), /重新點選/);
+    const g = fixture({ identityChange: true }); await g.run(); assert.equal(g.calls.length, 1); assert.equal(g.panel.isConnected, false);
+});
+test('server conflict removes stale confirmation and preserves note for a fresh preview', async () => {
+    const f = fixture(); await f.run(); f.ready(); f.context.requestJson = async () => { throw Error('資料已變更'); }; await f.confirm.click(); assert.equal(f.panel.isConnected, false); assert.equal(f.input.value, '原因'); assert.match(f.messages.at(-1), /重新點選/);
+});
+test('all legacy handler entries delegate shared confirmation and Saturday uses original form token', () => {
+    for (const kind of ['leave', 'overtime']) assert.match(app, new RegExp('await departmentReviewDecision\\(actionTarget, "' + kind + '", "supervisor"\\)'));
+    assert.match(app, /departmentReviewDecision\(actionTarget, "leave", "admin"\)/);
+    assert.doesNotMatch(app, /confirmRequestReviewApproval/);
+    const saturday = fs.readFileSync(require.resolve('../browser-client/conditional-overtime.js'), 'utf8');
+    assert.match(saturday, /body.decisionConfirmation = decisionConfirmation/); assert.doesNotMatch(saturday, /confirmRequestReviewApproval/);
+    const calendar = fs.readFileSync(require.resolve('../browser-client/request-calendar.js'), 'utf8');
+    assert.match(calendar, /所屬部門/); assert.match(calendar, /row.requestDepartmentName/); assert.match(calendar, /requestReviewSubmitterText/);
+});
+test('in-flight final submission ignores repeated confirmation and Escape', async () => {
+    const f = fixture(); await f.run(); f.ready();
+    let finish, writes = 0;
+    f.context.requestJson = async () => { writes += 1; return new Promise(resolve => { finish = resolve; }); };
+    const sending = f.confirm.click();
+    await f.confirm.click();
+    f.events.keydown({ key: 'Escape', preventDefault() {} });
+    assert.equal(writes, 1); assert.equal(f.panel.isConnected, true); assert.equal(f.confirm.disabled, true);
+    finish({ data: { dashboard: {} } }); await sending;
 });

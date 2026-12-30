@@ -1,3 +1,4 @@
+const { fetchConfirmedReview } = require('./fixtures/confirmed-review');
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
 const { startFixture } = require('./fixtures/browser-server');
@@ -8,8 +9,8 @@ test('one multi-segment application retains one review, exact gaps, reports, cal
     t.after(() => f.close());
     db.setSetting('browserSecuritySettings', { deviceBindingEnabled: false, gpsRequiredOnPunch: false });
     db.saveLeaveApprovalRoutes([{ department: '*', supervisor_id: 'A001', enabled: true }]);
-    const api = async (route, token, body) => {
-        const response = await fetch(f.url + '/api/browser' + route, { method: body ? 'POST' : 'GET',
+    const api = async (route, token, body, raw = false) => {
+        const response = await (raw ? fetch : fetchConfirmedReview)(f.url + '/api/browser' + route, { method: body ? 'POST' : 'GET',
             headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
             ...(body ? { body: JSON.stringify(body) } : {}) });
         return { status: response.status, ...await response.json() };
@@ -97,8 +98,8 @@ test('daily attendance alerts wait for all precise segments and display the comp
     const f = await startFixture(), { db } = f;
     t.after(async () => { await f.close(); Date.now = originalNow; });
     db.setSetting('browserSecuritySettings', { deviceBindingEnabled: false, gpsRequiredOnPunch: false });
-    const api = async (route, token, body) => {
-        const response = await fetch(f.url + '/api/browser' + route, { method: body ? 'POST' : 'GET',
+    const api = async (route, token, body, raw = false) => {
+        const response = await (raw ? fetch : fetchConfirmedReview)(f.url + '/api/browser' + route, { method: body ? 'POST' : 'GET',
             headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
             ...(body ? { body: JSON.stringify(body) } : {}) });
         const result = await response.json(); assert.equal(response.status, 200, result.error); return result;

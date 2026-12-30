@@ -1,4 +1,5 @@
 'use strict';
+const { fetchConfirmedReview } = require('./confirmed-review');
 
 // Disposable loopback QA station. No production database, account or server.
 async function startNotificationFixture() {
@@ -19,7 +20,7 @@ async function startNotificationFixture() {
         advances.saveSettings({...advances.settings(),enabled:true,startDay:1,endDay:31,maxAmount:15000,maxActivePerMonth:2,deductionMonthOffset:null,reason:'QA sample'},audit);
         const date=advances.currentWindow().currentDate;
         async function call(path,token,body) {
-            const res=await fetch(f.url+'/api/browser'+path,{method:body?'POST':'GET',
+            const res=await fetchConfirmedReview(f.url+'/api/browser'+path,{method:body?'POST':'GET',
                 headers:{'Content-Type':'application/json',Authorization:'Bearer '+token},body:body?JSON.stringify(body):undefined});
             return {...await res.json(),http:res.status};
         }

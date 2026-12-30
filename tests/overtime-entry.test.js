@@ -1,3 +1,4 @@
+const { fetchConfirmedReview } = require('./fixtures/confirmed-review');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -21,8 +22,8 @@ test('overtime self, proxy and review entry points enforce independent scopes an
         grants.saveAssignments({ employeeId: 'E001', supervisorIds, reason: 'Test grant',
             revision: grants.assignmentsState().employees.find((e) => e.id === 'E001').revision }, audit);
     }
-    async function request(route, body, token) {
-        const r = await fetch(url + '/api/browser' + route, { method: body ? 'POST' : 'GET',
+    async function request(route, body, token, raw = false) {
+        const r = await (raw ? fetch : fetchConfirmedReview)(url + '/api/browser' + route, { method: body ? 'POST' : 'GET',
             headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
             body: body ? JSON.stringify(body) : undefined });
         return { status: r.status, ...await r.json() };
@@ -35,7 +36,7 @@ test('overtime self, proxy and review entry points enforce independent scopes an
     }
     const period = (day) => ({ startDate: `2026-10-${day}`, endDate: `2026-10-${day}`, startTime: '18:00', endTime: '20:00', durationHours: 2, reason: 'Entry test' });
     const self = (body, token) => request('/employee/overtime/request', body, token);
-    const proxy = (body, token) => request('/employee/supervisor/overtime', body, token);
+    const proxy = (body, token, raw = false) => request('/employee/supervisor/overtime', body, token, raw);
     const proxyBody = (day) => ({ ...period(day), employeeIds: ['E001'], proxyReason: 'Employee needs help', confirmApproval: true, autoApproveEmployeeIds: ['E001'] });
     reviewer('E001', 'A001'); grant(['A001']);
     db.createOvertimeRequest({ id: 'legacy-proxy', employee_id: 'E001', applicant_id: 'A001', applicant_role: 'supervisor_proxy',
@@ -121,7 +122,7 @@ test('overtime self, proxy and review entry points enforce independent scopes an
     await t.test('old pending cases retain their original reviewer, and legacy records/steps are not rewritten', async () => {
         const pending = db.queryOvertimeRequests({ employeeId: 'E001', status: 'pending_supervisor' })[0];
         reviewer('E001', 'D001');
-        assert.equal((await request('/employee/overtime/supervisor-decision', { requestId: pending.id, decision: 'approved' }, other.token)).status, 403);
+        assert.equal((await request('/employee/overtime/supervisor-decision', { requestId: pending.id, decision: 'approved' }, other.token, true)).status, 403);
         const dashboard = (await request('/dashboard', null, manager.token)).dashboard;
         assert.equal(dashboard.supervisorReview.canUse, true);
         assert.equal((await request('/employee/overtime/supervisor-decision', { requestId: pending.id, decision: 'approved' }, manager.token)).status, 200);

@@ -9385,13 +9385,6 @@ function requestReviewSubmitterText(row) {
 function requestReviewSubmitterAttributes(row) {
     return `data-review-submitter-id="${escapeHtml(requestReviewSubmitter(row).id)}"`;
 }
-function confirmRequestReviewApproval(kind, source) {
-    const id = source?.dataset ? source.dataset.reviewSubmitterId : requestReviewSubmitter(source).id;
-    if (id && id === state.dashboard?.user?.id) return true;
-    const identity = JSON.stringify([state.token, state.dashboard?.role, state.dashboard?.user?.id, Boolean(state.dashboard?.impersonation?.active)]);
-    return window.confirm(`此${kind === 'leave' ? '請假' : '加班'}不是由您申請，確認要由您核准嗎?`) &&
-        identity === JSON.stringify([state.token, state.dashboard?.role, state.dashboard?.user?.id, Boolean(state.dashboard?.impersonation?.active)]);
-}
 
 function renderEmployeeLeaveRequestRows(requests = [], { showEmployee = false, reviewMode = "", allowPaperManage = false } = {}) {
     if (!requests.length) return renderEmptyState("目前沒有請假資料。");
@@ -9415,7 +9408,7 @@ function renderEmployeeLeaveRequestRows(requests = [], { showEmployee = false, r
                     ${requests.map((request) => `
                         <tr>
                             ${showEmployee ? `<td>${escapeHtml(`${request.employeeId || "-"} / ${request.employeeName || "-"}`)}</td>` : ""}
-                            <td>${escapeHtml(request.leaveTypeName || "-")}<br><small>${escapeHtml(requestReviewSubmitterText(request))}</small></td>
+                            <td>${escapeHtml(request.leaveTypeName || "-")}<br><small>${escapeHtml(requestReviewSubmitterText(request))}</small>${typeof departmentReviewDepartments === 'function' ? departmentReviewDepartments('leave', request) : ''}</td>
                             <td>${escapeHtml(request.startText || "-")}</td>
                             <td>${escapeHtml(request.endText || "-")}</td>
                             <td>${escapeHtml(request.duration_hours ?? "-")}${typeof renderLeaveDaysSummary === "function" ? renderLeaveDaysSummary(request) : ""}</td>
@@ -9495,7 +9488,7 @@ function renderEmployeeLeaveModule(dashboard) {
                         <span>請假時數</span>
                         <input name="durationHours" type="number" min="0.5" step="0.5" placeholder="未填則用時間差估算">
                     </label>
-                    <label class="field span-2">
+                    ${typeof departmentFormsMarkup === "function" ? departmentFormsMarkup(false, "leave") : ""}<label class="field span-2">
                         <span>請假原因</span>
                         <textarea name="reason" rows="3" placeholder="請簡述請假原因"></textarea>
                     </label>
@@ -10338,7 +10331,7 @@ function renderEmployeeLeaveApplicationPanel(dashboard) {
                         <span>請假時數</span>
                         <input name="durationHours" type="number" readonly aria-label="請假總時數（明細自動加總）" placeholder="由請假明細自動加總">
                     </label>
-                    <label class="field request-reason">
+                    ${typeof departmentFormsMarkup === "function" ? departmentFormsMarkup(false, "leave") : ""}<label class="field request-reason">
                         <span>請假原因</span>
                         <textarea name="reason" rows="2" placeholder="請簡述請假原因"></textarea>
                     </label>
@@ -10906,6 +10899,7 @@ handleDashboardSubmit = async function handleDashboardSubmitLeaveOverride(event)
                     durationHours: values.durationHours,
                     dailyHours: values.dailyHours,
                     ...collectLeaveDays(form),
+                    requestDepartmentId: typeof collectRequestDepartment === "function" ? collectRequestDepartment(form) : "",
                     reason: values.reason?.trim() || ""
                 }
             });
@@ -11022,31 +11016,13 @@ handleDashboardClick = async function handleDashboardClickLeaveOverride(event) {
         }
 
         if (action === "leave-supervisor-decision") {
-            const decision = actionTarget.dataset.decision === "approved" ? "approved" : "rejected";
-            if (decision === "approved" && !confirmRequestReviewApproval("leave", actionTarget)) return;
-            const comment = actionTarget.closest(".review-action-stack")?.querySelector("[data-leave-review-comment]")?.value?.trim() || "";
-            const result = await requestJson("/api/browser/employee/leave/supervisor-decision", {
-                method: "POST",
-                auth: true,
-                body: {
-                    requestId: actionTarget.dataset.id,
-                    decision,
-                    comment
-                }
-            });
-            renderDashboard(result.data.dashboard);
-            setMessage(ui.dashboardMessage, result.message || "主管審核完成。", "success");
+            await departmentReviewDecision(actionTarget, "leave", "supervisor");
             return;
         }
 
         if (action === "leave-admin-decision") {
-            const decision = actionTarget.dataset.decision === "approved" ? "approved" : "rejected";
-            const comment = actionTarget.closest(".review-action-stack")?.querySelector("[data-leave-review-comment]")?.value?.trim() || "";
-            await saveAndReload("/api/browser/admin/leave/final-decision", {
-                requestId: actionTarget.dataset.id,
-                decision,
-                comment
-            }, decision === "approved" ? "請假申請已核准生效。" : "請假申請已駁回。");
+            await departmentReviewDecision(actionTarget, "leave", "admin");
+            return;
         }
     } catch (error) {
         setMessage(ui.dashboardMessage, error.message, "error");
@@ -11117,7 +11093,7 @@ function renderOvertimeRequestRows(requests = [], { showEmployee = false, showAp
                     ${requests.map((request) => `
                         <tr>
                             ${showEmployee ? `<td>${escapeHtml(`${request.employeeId || "-"} / ${request.employeeName || "-"}`)}</td>` : ""}
-                            ${showApplicant ? `<td>${escapeHtml(requestReviewSubmitterText(request))}</td>` : ""}
+                            ${showApplicant ? `<td>${escapeHtml(requestReviewSubmitterText(request))}${typeof departmentReviewDepartments === 'function' ? departmentReviewDepartments('overtime', request) : ''}</td>` : ""}
                             <td>${escapeHtml(request.startText || "-")}</td>
                             <td>${escapeHtml(request.endText || "-")}</td>
                             <td>${escapeHtml(request.duration_hours ?? "-")}</td>
@@ -11207,7 +11183,7 @@ function renderEmployeeOvertimeApplicationPanel(dashboard) {
                         <span>加班時數</span>
                         <input name="durationHours" type="number" min="0.5" step="0.5" placeholder="可留空由時間推算">
                     </label>
-                    <label class="field request-reason">
+                    ${typeof departmentFormsMarkup === "function" ? departmentFormsMarkup(false, "overtime") : ""}<label class="field request-reason">
                         <span>加班原因</span>
                         <textarea name="reason" rows="2" placeholder="請簡述加班原因"></textarea>
                     </label>
@@ -11621,7 +11597,8 @@ handleDashboardSubmit = async function handleDashboardSubmitOvertimeOverride(eve
                 endDate: values.endDate,
                 endTime: values.endTime,
                 durationHours: values.durationHours,
-                reason: values.reason?.trim() || ""
+                requestDepartmentId: typeof collectRequestDepartment === "function" ? collectRequestDepartment(form) : "",
+                    reason: values.reason?.trim() || ""
             }
         });
         renderDashboard(result.data.dashboard);
@@ -11683,20 +11660,7 @@ handleDashboardClick = async function handleDashboardClickOvertimeOverride(event
         }
 
         if (action === "overtime-supervisor-decision") {
-            const decision = actionTarget.dataset.decision === "approved" ? "approved" : "rejected";
-            if (decision === "approved" && !confirmRequestReviewApproval("overtime", actionTarget)) return;
-            const comment = actionTarget.closest(".review-action-stack")?.querySelector("[data-overtime-review-comment]")?.value?.trim() || "";
-            const result = await requestJson("/api/browser/employee/overtime/supervisor-decision", {
-                method: "POST",
-                auth: true,
-                body: {
-                    requestId: actionTarget.dataset.id,
-                    decision,
-                    comment
-                }
-            });
-            renderDashboard(result.data.dashboard);
-            setMessage(ui.dashboardMessage, result.message || "加班審核完成。", "success");
+            await departmentReviewDecision(actionTarget, "overtime", "supervisor");
             return;
         }
 

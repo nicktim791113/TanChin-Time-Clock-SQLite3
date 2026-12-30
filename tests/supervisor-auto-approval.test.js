@@ -1,4 +1,5 @@
 'use strict';
+const { fetchConfirmedReview } = require('./fixtures/confirmed-review');
 
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
@@ -20,8 +21,8 @@ test('proxy auto approval requires explicit eligible selection and records real 
         reason:'Fixture policy',revisions:{[employeeId]:db.getReviewSupervisors().state().employees.find(row=>row.id===employeeId).revision}
     },audit);
     setPolicy('E001',['A001','D001']); setPolicy('A002',['D001']);
-    const api=async(path,token,body)=>{
-        const response=await fetch(f.url+'/api/browser'+path,{method:body?'POST':'GET',
+    const api=async(path,token,body, raw = false)=>{
+        const response=await (raw ? fetch : fetchConfirmedReview)(f.url+'/api/browser'+path,{method:body?'POST':'GET',
             headers:{'Content-Type':'application/json',Authorization:'Bearer '+token},body:body?JSON.stringify(body):undefined});
         return {status:response.status,...await response.json()};
     };
@@ -40,7 +41,7 @@ test('proxy auto approval requires explicit eligible selection and records real 
         return {employeeIds:['E001'],startDate:date,endDate:date,startTime:'09:00',endTime:'10:00',durationHours:1,breakMinutes:0,
             leaveTypeId:'personal',reason:'Employee business reason',proxyReason:'Employee requested assistance',confirmApproval:true,...extra};
     };
-    const create=(kind,value)=>api('/employee/supervisor/'+kind,token,value);
+    const create=(kind,value,raw=false)=>api('/employee/supervisor/'+kind,token,value,raw);
     for(const kind of ['leave','overtime']) {
         const query=kind==='leave'?db.queryLeaveRequests:db.queryOvertimeRequests;
         const get=kind==='leave'?db.getLeaveRequestById:db.getOvertimeRequestById;
@@ -68,12 +69,12 @@ test('proxy auto approval requires explicit eligible selection and records real 
         }
         const mixed=body(kind,{employeeIds:['E001','A002'],autoApproveEmployeeIds:['E001','A002']});
         const before=query({limit:null}).length;
-        assert.equal((await create(kind,mixed)).status,403);
+        assert.equal((await create(kind,mixed,true)).status,403);
         assert.equal(query({limit:null}).length,before);
     }
     setPolicy('E001',['A001','D001'],'required',['A001']);
     assert.equal((await api('/employee/supervisor?month=2035-02',token)).proxy.employees.find(row=>row.id==='E001').canAutoApprove,false);
-    assert.equal((await create('leave',body('leave',{autoApproveEmployeeIds:['E001']}))).status,403);
+    assert.equal((await create('leave',body('leave',{autoApproveEmployeeIds:['E001']}),true)).status,403);
     assert.equal((await create('leave',body('leave'))).status,200);
     setPolicy('E001',[]);
     const blocked=(await api('/employee/supervisor?month=2035-02',token)).proxy.employees.find(row=>row.id==='E001');
@@ -107,5 +108,5 @@ test('proxy auto approval requires explicit eligible selection and records real 
     assert.equal((await api('/employee/overtime/request',self,own)).status,200);
     assert.equal(db.queryOvertimeRequests({employeeId:'E001',limit:null}).find(row=>row.start_at===Date.parse(own.startDate+'T09:00:00+08:00')).status,'pending_supervisor');
     assert.equal((await api('/developer/impersonation/start',developer,{targetRole:'employee',targetEmployeeId:'A001',systemPassword:'0000'})).status,200);
-    assert.equal((await api('/employee/supervisor/overtime',developer,body('overtime',{autoApproveEmployeeIds:['E001']}))).status,403);
+    assert.equal((await api('/employee/supervisor/overtime',developer,body('overtime',{autoApproveEmployeeIds:['E001']}), true)).status,403);
 });

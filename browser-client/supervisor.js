@@ -40,7 +40,7 @@ function spManagementView() {
     return supervisorState.managementView;
 }
 function spManagementViews() {
-    return [['review', '主管審核', spCanRoutes()], ['conditional', '條件複核', typeof cotCanSettings === 'function' && cotCanSettings()], ['assignments', '代辦主管', spCanAssignments()]];
+    return [['review', '主管審核', spCanRoutes()], ['departments', '部門主管提醒', spCanRoutes()], ['conditional', '條件複核', typeof cotCanSettings === 'function' && cotCanSettings()], ['assignments', '代辦主管', spCanAssignments()]];
 }
 function spSupervisorIds(employee) {
     return employee.supervisorIds || [employee.supervisorId].filter(Boolean);
@@ -143,7 +143,7 @@ function renderSupervisorAssignments() {
             <aside class="workspace-subnav-sidebar" aria-label="主管指定子導覽"><nav class="workspace-subnav-card"><div class="workspace-subnav-items">
                 ${spManagementViews().filter(([, , visible]) => visible).map(([id, label]) => `<button type="button" class="workspace-subnav-item ${view === id ? 'is-active' : ''}" data-action="sp-management-view" data-view="${id}" aria-current="${view === id ? 'page' : 'false'}">${label}</button>`).join('')}
             </div></nav></aside><div class="workspace-subnav-content">
-        ${view === 'conditional' ? cotRenderSettings() : view === 'review' ? `<div class="sp-toolbar">${spButton('refresh', '重新整理')}</div>${spRenderRoutes()}` : `
+        ${view === 'departments' ? rdRenderSettings() : view === 'conditional' ? cotRenderSettings() : view === 'review' ? `<div class="sp-toolbar">${spButton('refresh', '重新整理')}</div>${spRenderRoutes()}` : `
         <div class="sp-toolbar"><h3>指定代辦主管</h3>${spButton('refresh', '重新整理')}</div>
         ${!data ? '<p role="status">讀取主管指定資料中…</p>' : spAssignmentForm(data, false) + spAssignmentTable(data, 'assignments') +
             (data.reviewOnly?.length ? spAssignmentTable(data, 'reviewOnly') : '')}`}
@@ -215,7 +215,7 @@ function spRequestForm() {
         ${leave ? renderLeaveDaysAddTools({ autoHours: true, categoryKeywords: true, supervisorLayout: true }) : ''}</div>
         ${!leave ? `<div class="inline-actions">${spButton('auto-overtime-break', '恢復自動休息')}</div><p class="sp-step-note">每完整涵蓋一天的 12:20–13:00，預帶休息 40 分鐘，可修改。跨夜請核對結束日期。</p>` : ''}
         ${leave ? `${renderLeaveDaysEditor({ batch: true, autoHours: true, externalTools: true, categoryKeywords: true, supervisorSteps: true })}<div data-sp-leave-meals></div>` : ''}
-        ${spField(`${spCategoryLabel(kind)}事由（必填，至少 5 字元，空白不計）`, 'reason', 'text', '', 'minlength="5" maxlength="2000"')}
+        ${typeof departmentFormsMarkup === 'function' ? departmentFormsMarkup(true, kind) : ''}${spField(`${spCategoryLabel(kind)}事由（必填，至少 5 字元，空白不計）`, 'reason', 'text', '', 'minlength="5" maxlength="2000"')}
         ${typeof employeeReasonsMarkup === 'function' ? employeeReasonsMarkup('online') : ''}${spReasonField('proxyReason')}
         <section class="sp-auto-approval" data-sp-auto-approval aria-label="主管審核方式" hidden></section>
         ${!leave && typeof cotFormPreviewHost === 'function' ? cotFormPreviewHost() : ''}
@@ -258,7 +258,7 @@ function spRequestDetail() {
         ${supervisorState.kind === 'leave' && typeof leBalanceTable === 'function' ? leBalanceTable(supervisorState.data.leaveBalances || []) : ''}
         <div class="sp-records">${detail.records.map((row) => `<article class="sp-record"><div class="sp-toolbar"><strong>${row.leaveTypeName ? spEscape(row.leaveTypeName) : spCategoryTitle('加班')} · ${spEscape(row.statusText)}</strong>
             ${row.canProxyWithdraw ? spButton('withdraw', '代撤回', `data-id="${spEscape(row.id)}"`, !spCanWrite()) : ''}</div>
-            <p>對象：${spEscape(row.employeeId)} ${spEscape(row.employeeName)}</p><p>${spEscape(row.startText)} 至 ${spEscape(row.endText)} · ${spEscape(row.duration_hours)} 小時${supervisorState.kind === 'overtime' ? ` · ${spEscape((row.breakMinutes ?? row.break_minutes) == null ? '休息未記錄' : `休息 ${row.breakMinutes ?? row.break_minutes} 分鐘`)}` : ''}</p><p>${spEscape(row.reason)}</p>
+            <p>對象：${spEscape(row.employeeId)} ${spEscape(row.employeeName)}</p><p>所屬部門：${spEscape(row.employeeDepartment || row.department || '未提供')} · 申請部門：${spEscape(row.requestDepartmentName || row.request_department_name || '未填')}</p><p>${spEscape(row.startText)} 至 ${spEscape(row.endText)} · ${spEscape(row.duration_hours)} 小時${supervisorState.kind === 'overtime' ? ` · ${spEscape((row.breakMinutes ?? row.break_minutes) == null ? '休息未記錄' : `休息 ${row.breakMinutes ?? row.break_minutes} 分鐘`)}` : ''}</p><p>${spEscape(row.reason)}</p>
             ${supervisorState.kind === 'leave' ? renderLeaveDaysSummary(row, { categoryKeywords: true }) : ''}
             <p>${spEscape(row.approvalModeText)}${row.applicantId || row.applicant_id ? ` · 申請人：${spEscape(row.applicantId || row.applicant_id)} ${spEscape(row.applicantName || '姓名未記錄')}` : ' · 申請人：未記錄'}</p>
             ${typeof renderApprovedCorrectionIndicator === 'function' ? renderApprovedCorrectionIndicator(row) : ''}
@@ -400,7 +400,7 @@ function spSyncRequired(form, replace) {
 }
 async function spLoad() {
     const identity = supervisorState.identity, sequence = ++supervisorState.sequence, managing = spManagement();
-    if (managing && spManagementView() === 'conditional') return;
+    if (managing && ['conditional','departments'].includes(spManagementView())) return;
     supervisorState.loading = true;
     try {
         const url = managing ? spCanAssignments() ? '/api/browser/supervisors/assignments' : '/api/browser/supervisors/reviewers' : `/api/browser/employee/supervisor?${new URLSearchParams({
@@ -513,7 +513,8 @@ handleDashboardClick = async function handleSupervisorClick(event) {
         if (typeof cotDiscardSettings === 'function' && !cotDiscardSettings()) return;
         if (!await spDiscard()) return;
         supervisorState.dirty = false; supervisorState.managementView = view; spPaint();
-        if (view === 'conditional') { if (!cotSettings.data) cotLoadSettings(); }
+        if (view === 'departments') { if (!rdSettings.data) rdLoadSettings(); }
+        else if (view === 'conditional') { if (!cotSettings.data) cotLoadSettings(); }
         else if (view === 'review' ? !supervisorState.routes : !supervisorState.assignments) await spLoad();
         return;
     }
@@ -653,6 +654,7 @@ handleDashboardSubmit = async function handleSupervisorSubmit(event) {
             const reasons = typeof collectEmployeeReasons === 'function' ? collectEmployeeReasons(form) : null;
             if (reasons) { body.employeeReasons = reasons; body.reason = reasons[body.employeeIds[0]]; }
             else body.reason = validateOnlineRequestReason(operation, body.reason, 2000);
+            if (typeof collectRequestDepartments === 'function') body.requestDepartmentIds = collectRequestDepartments(form);
             if (typeof employeeReasonsSnapshot === 'function') reasonSnapshot = employeeReasonsSnapshot(form);
         }
         if (operation === 'overtime') {
@@ -694,11 +696,17 @@ handleDashboardSubmit = async function handleSupervisorSubmit(event) {
         if (reasonSnapshot && employeeReasonsSnapshot(form) !== reasonSnapshot) throw new Error('事由或代辦對象已變更，請重新確認後送出。');
         if (operation === 'leave' || operation === 'overtime') {
             const current = new FormData(form);
+            if (body.requestDepartmentIds && JSON.stringify(body.requestDepartmentIds) !== JSON.stringify(collectRequestDepartments(form))) {
+                throw new Error('申請部門已變更，請重新核對後送出。');
+            }
             if (!body.confirmApproval || !current.has('confirmApproval') ||
                 JSON.stringify(current.getAll('autoApproveEmployeeIds')) !== JSON.stringify(body.autoApproveEmployeeIds) ||
                 JSON.stringify(current.getAll('employeeIds')) !== JSON.stringify(body.employeeIds)) {
                 throw new Error('請重新核對代辦員工與審核方式，勾選確認後再送出。');
             }
+        }
+        if (['leave', 'overtime'].includes(operation) && typeof confirmDepartmentSubmission === 'function') {
+            if (!await confirmDepartmentSubmission(form, operation, body)) return;
         }
         await spSave(operation === 'meals' ? 'meals/choice' : operation, body);
     } catch (error) { if (operation === 'overtime' && typeof cotResetForm === 'function') cotResetForm(form); spMessage(error.message); if (operation === 'leave') spLoadLeaveMeals(form, true).catch(() => {}); }
@@ -706,7 +714,11 @@ handleDashboardSubmit = async function handleSupervisorSubmit(event) {
 const spPreviousSync = handleRealtimeSyncMessage;
 handleRealtimeSyncMessage = async function handleSupervisorSync(payload) {
     if (['supervisorAssignments', 'employees', 'leaveSettings'].includes(payload?.type)) {
-        if (payload.self === true && supervisorState.busy) return;
+        if (payload.self === true && (supervisorState.busy || (typeof rdSettings !== 'undefined' && rdSettings.saving))) return;
+        if (typeof rdSettings !== 'undefined' && (payload.type === 'employees' || payload.type === 'leaveSettings')) {
+            if (!document.getElementById('review-department-settings')) rdSettings.data = null;
+            else if (!supervisorState.dirty && !rdSettings.saving) { await rdLoadSettings(); return; }
+        }
         if (spRoot() && supervisorState.dirty) { spMessage('主管設定或名冊有異動，請先確認並重新整理；未儲存內容已保留。', 'info'); return; }
         supervisorState.data = null; supervisorState.assignments = null; supervisorState.routes = null; supervisorState.sequence += 1;
         if (spRoot() && !supervisorState.busy) { supervisorState.dirty = false; supervisorState.form = ''; await spLoad(); return; }

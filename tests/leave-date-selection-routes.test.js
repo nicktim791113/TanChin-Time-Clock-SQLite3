@@ -1,3 +1,4 @@
+const { fetchConfirmedReview } = require('./fixtures/confirmed-review');
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
 const Database = require('better-sqlite3');
@@ -15,8 +16,8 @@ test('selected leave dates flow through self approval, paper correction, reports
     db.setSetting('browserSecuritySettings', { deviceBindingEnabled: false, gpsRequiredOnPunch: false });
     db.saveLeaveApprovalRoutes([{ department: '*', supervisor_id: 'A001', enabled: true }]);
     const type = db.loadLeaveTypes().find((row) => row.deducts_balance).id;
-    async function request(route, body, token) {
-        const response = await fetch(f.url + '/api/browser' + route, { method: body ? 'POST' : 'GET', headers: {
+    async function request(route, body, token, raw = false) {
+        const response = await (raw ? fetch : fetchConfirmedReview)(f.url + '/api/browser' + route, { method: body ? 'POST' : 'GET', headers: {
             'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {})
         }, body: body ? JSON.stringify(body) : undefined });
         return { status: response.status, ...await response.json() };

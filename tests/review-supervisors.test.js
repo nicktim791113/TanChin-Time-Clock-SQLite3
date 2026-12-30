@@ -1,3 +1,4 @@
+const { fetchConfirmedReview } = require('./fixtures/confirmed-review');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -33,8 +34,8 @@ test('individual review routing APIs preserve historical cases, scoped authoriza
     t.after(async () => { sql.close(); await fixture.close(); });
     db.setSetting('browserSecuritySettings', { deviceBindingEnabled: false, gpsRequiredOnPunch: false });
     db.saveLeaveApprovalRoutes([{ department: '*', supervisor_id: 'A001', enabled: true }]);
-    async function request(route, body, token) {
-        const response = await fetch(url + '/api/browser' + route, { method: body ? 'POST' : 'GET',
+    async function request(route, body, token, raw = false) {
+        const response = await (raw ? fetch : fetchConfirmedReview)(url + '/api/browser' + route, { method: body ? 'POST' : 'GET',
             headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) }, body: body ? JSON.stringify(body) : undefined });
         return { status: response.status, ...await response.json() };
     }
@@ -89,7 +90,7 @@ test('individual review routing APIs preserve historical cases, scoped authoriza
             assert.equal((await request(`/employee/${kind}/request`, period('11'), employee.token)).status, 200);
             const row = (kind === 'leave' ? db.queryLeaveRequests : db.queryOvertimeRequests)({ employeeId: 'E001' }).find((r) => r.id !== historical[kind].id);
             assert.equal(row.supervisor_id, 'D001'); assert.equal(row.status, 'pending_supervisor');
-            assert.equal((await request(`/employee/${kind}/supervisor-decision`, { requestId: historical[kind].id, decision: 'approved' }, newSupervisor.token)).status, 403);
+            assert.equal((await request(`/employee/${kind}/supervisor-decision`, { requestId: historical[kind].id, decision: 'approved' }, newSupervisor.token, true)).status, 403);
             assert.equal((await request(`/employee/${kind}/supervisor-decision`, { requestId: historical[kind].id, decision: 'approved' }, oldSupervisor.token)).status, 200);
             assert.equal((kind === 'leave' ? db.getLeaveRequestById : db.getOvertimeRequestById)(historical[kind].id).status, kind === 'leave' ? 'pending_admin' : 'approved');
         }

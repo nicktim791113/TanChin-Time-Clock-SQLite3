@@ -1,3 +1,4 @@
+const { fetchConfirmedReview } = require('./fixtures/confirmed-review');
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const Database = require('better-sqlite3');
@@ -9,8 +10,8 @@ test('custom and complete administrators have identical paper overtime cancellat
     const permissions = ['admin.overtime.view', 'admin.overtime.paperCreate', 'admin.overtime.approvedCorrect'];
     db.saveAccountAccessRecord({ employee_id: 'A002', allowed_roles: ['employee', 'admin'], admin_preset: 'custom', admin_permissions: permissions });
     db.saveAccountAccessRecord({ employee_id: 'D001', allowed_roles: ['employee', 'admin', 'developer'], admin_preset: 'complete_admin', admin_permissions: [] });
-    const api = async (route, body, token) => {
-        const response = await fetch(url + '/api/browser' + route, {
+    const api = async (route, body, token, raw = false) => {
+        const response = await (raw ? fetch : fetchConfirmedReview)(url + '/api/browser' + route, {
             method: body ? 'POST' : 'GET',
             headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: 'Bearer ' + token } : {}) },
             ...(body ? { body: JSON.stringify(body) } : {})
@@ -68,7 +69,7 @@ test('approved online corrections require delegated authority, preserve approval
     const f = await startFixture(), sql = new Database(f.databasePath), {db}=f;
     t.after(async()=>{sql.close();await f.close();});
     db.setSetting('browserSecuritySettings',{deviceBindingEnabled:false,gpsRequiredOnPunch:false});
-    const api = async(route,body,token)=>{const response=await fetch(f.url+'/api/browser'+route,{method:body?'POST':'GET',headers:{'Content-Type':'application/json',...(token?{Authorization:'Bearer '+token}:{})},...(body?{body:JSON.stringify(body)}:{})});return {status:response.status,...await response.json()};};
+    const api = async(route,body,token, raw = false)=>{const response=await (raw ? fetch : fetchConfirmedReview)(f.url+'/api/browser'+route,{method:body?'POST':'GET',headers:{'Content-Type':'application/json',...(token?{Authorization:'Bearer '+token}:{})},...(body?{body:JSON.stringify(body)}:{})});return {status:response.status,...await response.json()};};
     const login = async(id,role='admin')=>{const account=await api('/login',{employeeId:id,secret:id+'-test-password',role:'account'});return (await api('/workspace',{role},account.token)).token;};
     const start=Date.parse('2035-01-02T18:00:00+08:00');
     const base={employee_id:'E001',applicant_id:'A002',applicant_role:'supervisor_proxy',start_at:start,end_at:start+7200000,duration_hours:1.33,reason:'Original',status:'approved',supervisor_id:'A002',supervisor_decision:'approved',supervisor_comment:'Actual approval',supervisor_decided_at:123,approval_mode:'employee_request',created_at:1,updated_at:1};

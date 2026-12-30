@@ -29,11 +29,16 @@ function syncEmployeeReasons(form) {
     common.required = online && !multi;
     if (online) common.minLength = multi ? 0 : 5;
     host.hidden = !multi;
-    if (!multi) { host.replaceChildren(); return; }
+    if (!multi) {
+        host.replaceChildren();
+        if (online && typeof syncDepartmentPeople === 'function') syncDepartmentPeople(form);
+        return;
+    }
     const staff = state.dashboard?.role === 'employee' ? supervisorState.data?.employees || [] : state.dashboard?.datasets?.employees || [];
     const filled = ids.filter(id => employeeReasonValid(drafts.get(id) || '', online)).length;
     host.innerHTML = `<div class="employee-reason-toolbar"><strong>每人事由 · 已填 ${filled}／${ids.length} · 待填 ${ids.length - filled}</strong><button type="button" class="outline-btn" data-employee-reason-apply>套用到尚未填寫的人員</button></div>
-        <div class="employee-reason-list">${ids.map(id => `<label class="employee-reason-row"><span>${escapeHtml(id)} ${escapeHtml(staff.find(row => row.id === id)?.name || '')}</span><textarea data-employee-reason-id="${escapeHtml(id)}" rows="2" ${online ? 'maxlength="2000"' : ''} aria-label="${escapeHtml(id)}事由" placeholder="${online ? '至少 5 個非空白字元' : '請填寫事由'}">${escapeHtml(drafts.get(id) || '')}</textarea><small data-employee-reason-error></small></label>`).join('')}</div>`;
+        <div class="employee-reason-list">${ids.map(id => `<div class="employee-reason-item"><label class="employee-reason-row"><span>${escapeHtml(id)} ${escapeHtml(staff.find(row => row.id === id)?.name || '')}</span><textarea data-employee-reason-id="${escapeHtml(id)}" rows="2" ${online ? 'maxlength="2000"' : ''} aria-label="${escapeHtml(id)}事由" placeholder="${online ? '至少 5 個非空白字元' : '請填寫事由'}">${escapeHtml(drafts.get(id) || '')}</textarea><small data-employee-reason-error></small></label>${online ? `<div data-department-for="${escapeHtml(id)}"></div>` : ''}</div>`).join('')}</div>`;
+    if (online && typeof syncDepartmentPeople === 'function') syncDepartmentPeople(form);
 }
 function collectEmployeeReasons(form) {
     const host = form?.querySelector('[data-employee-reasons]');
@@ -63,7 +68,7 @@ function captureEmployeeReasons(form) {
     if (!form?.querySelector('[data-employee-reasons]')) return null;
     const ids = employeeReasonIds(form);
     if (ids.length === 1) employeeReasonState(form).set(ids[0], form.elements.namedItem('reason').value);
-    return { ids, common: form.elements.namedItem('reason').value, drafts: [...employeeReasonState(form)] };
+    return { ids, common: form.elements.namedItem('reason').value, drafts: [...employeeReasonState(form)], departments: typeof captureDepartmentForm === 'function' ? captureDepartmentForm(form) : null };
 }
 function restoreEmployeeReasons(form, saved) {
     if (!form || !saved) return;
@@ -71,6 +76,7 @@ function restoreEmployeeReasons(form, saved) {
     form.elements.namedItem('reason').value = saved.common;
     employeeReasonDrafts.set(form, new Map(saved.drafts));
     syncEmployeeReasons(form);
+    if (typeof restoreDepartmentForm === 'function') restoreDepartmentForm(form, saved.departments);
 }
 document.addEventListener('input', event => {
     const input = event.target, id = input.dataset.employeeReasonId;

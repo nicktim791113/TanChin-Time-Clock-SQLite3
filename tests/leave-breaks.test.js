@@ -1,3 +1,4 @@
+const { fetchConfirmedReview } = require('./fixtures/confirmed-review');
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
 const fs = require('node:fs');
@@ -65,8 +66,8 @@ test('employee and paper APIs retain net hours and rest through review, calendar
     const f = await startFixture(); t.after(() => f.close());
     f.db.setSetting('browserSecuritySettings', { deviceBindingEnabled: false, gpsRequiredOnPunch: false });
     f.db.saveLeaveApprovalRoutes([{ department: '*', supervisor_id: 'A001', enabled: true }]);
-    const api = async (route, token, body) => {
-        const response = await fetch(f.url + '/api/browser' + route, { method: body ? 'POST' : 'GET',
+    const api = async (route, token, body, raw = false) => {
+        const response = await (raw ? fetch : fetchConfirmedReview)(f.url + '/api/browser' + route, { method: body ? 'POST' : 'GET',
             headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) }, ...(body ? { body: JSON.stringify(body) } : {}) });
         return { status: response.status, ...await response.json() };
     };

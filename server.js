@@ -12,6 +12,7 @@ const { attachDatabaseBackupRoutes } = require('./database-backup-routes');
 const { createBrowserAccounts, RESET_PERMISSION, REVEAL_PERMISSION } = require('./browser-accounts');
 const { attachMealRoutes } = require('./meal-routes');
 const { attachRequestCalendarRoutes, monthRange: leaveAuditMonthRange } = require('./request-calendar');
+const { decisionPreview, requireConfirmation, decisionAudit } = require('./review-confirmation');
 const { attachSupervisorRoutes } = require('./supervisor-routes');
 const { isSupervisorSimulation, requirePersonalSupervisor } = require('./supervisor-management');
 const { punchHistoryWindow } = require('./employee-browser-settings');
@@ -5689,6 +5690,7 @@ function attachBrowserRoutes(server) {
       const now = Date.now();
       const leaveRequest = {
         id: `leave_${now}_${crypto.randomBytes(4).toString('hex')}`,
+        requestDepartmentId: request.body.requestDepartmentId,
         employee_id: employee.id,
         leave_type_id: leaveType.id,
         start_at: startAt,
@@ -5776,7 +5778,15 @@ function attachBrowserRoutes(server) {
       if (leaveRequest.status !== 'pending_supervisor') {
         throw createHttpError('這張請假申請目前不在主管審核階段。', 400);
       }
-      const comment = String(request.body?.comment || '').trim();
+      const comment = typeof request.body?.comment === 'string' ? request.body.comment.trim() : '';
+      if (decision === 'rejected' && !comment) throw createHttpError('駁回請填寫原因。', 400);
+      const preview = decisionPreview(dbModule, request.browserSession, 'leave', leaveRequest, 'supervisor', decision, comment);
+      if (request.body.previewDecision === true) return response.json({
+        success: true, ...preview, employeeId: leaveRequest.employee_id,
+        employeeName: getEmployeeById(leaveRequest.employee_id)?.name || '',
+        startAt: formatTaipeiDateTime(leaveRequest.start_at), endAt: formatTaipeiDateTime(leaveRequest.end_at)
+      });
+      requireConfirmation(request.body.decisionConfirmation, preview.decisionConfirmation);
       dbModule.getSupervisors().transaction(() => {
       dbModule.updateLeaveRequestSupervisorDecision({
         requestId,
@@ -5790,7 +5800,7 @@ function attachBrowserRoutes(server) {
         target_id: requestId,
         summary: `主管${decision === 'approved' ? (dbModule.getLeaveRequestById(requestId).status === 'pending_supervisor' ? '核准；等待其他必審主管' : '核准並送管理部複核') : '駁回'}請假申請 ${requestId}`,
         before_data: leaveRequest,
-        after_data: { decision, comment, reviewPolicy: dbModule.getReviewWorkflow().state('leave', requestId) }
+        after_data: { decision, comment, departmentReview: decisionAudit(preview.departmentNotice, decision), reviewPolicy: dbModule.getReviewWorkflow().state('leave', requestId) }
       }));
       });
       notifyDesktop('leaveRequests', getBrowserSyncMeta(request));
@@ -5841,6 +5851,7 @@ function attachBrowserRoutes(server) {
       const now = Date.now();
       const overtimeRequest = {
         id: `overtime_${now}_${crypto.randomBytes(4).toString('hex')}`,
+        requestDepartmentId: request.body.requestDepartmentId,
         employee_id: targetEmployee.id,
         applicant_id: applicant.id,
         applicant_role: 'self',
@@ -5937,7 +5948,15 @@ function attachBrowserRoutes(server) {
       if (overtimeRequest.status !== 'pending_supervisor') {
         throw createHttpError('這張加班申請目前不在主管審核階段。', 400);
       }
-      const comment = String(request.body?.comment || '').trim();
+      const comment = typeof request.body?.comment === 'string' ? request.body.comment.trim() : '';
+      if (decision === 'rejected' && !comment) throw createHttpError('駁回請填寫原因。', 400);
+      const preview = decisionPreview(dbModule, request.browserSession, 'overtime', overtimeRequest, 'supervisor', decision, comment);
+      if (request.body.previewDecision === true) return response.json({
+        success: true, ...preview, employeeId: overtimeRequest.employee_id,
+        employeeName: getEmployeeById(overtimeRequest.employee_id)?.name || '',
+        startAt: formatTaipeiDateTime(overtimeRequest.start_at), endAt: formatTaipeiDateTime(overtimeRequest.end_at)
+      });
+      requireConfirmation(request.body.decisionConfirmation, preview.decisionConfirmation);
       dbModule.getSupervisors().transaction(() => {
       dbModule.updateOvertimeRequestSupervisorDecision({
         requestId,
@@ -5951,7 +5970,7 @@ function attachBrowserRoutes(server) {
         target_id: requestId,
         summary: `主管${decision === 'approved' ? (dbModule.getOvertimeRequestById(requestId).status === 'pending_supervisor' ? '核准；等待其他必審主管' : '核准') : '駁回'}加班申請 ${requestId}`,
         before_data: overtimeRequest,
-        after_data: { decision, comment, reviewPolicy: dbModule.getReviewWorkflow().state('overtime', requestId) }
+        after_data: { decision, comment, departmentReview: decisionAudit(preview.departmentNotice, decision), reviewPolicy: dbModule.getReviewWorkflow().state('overtime', requestId) }
       }));
       });
       notifyDesktop('overtimeRequests', getBrowserSyncMeta(request));
@@ -7038,13 +7057,22 @@ function attachBrowserRoutes(server) {
     try {
       if (request.browserSession.impersonation?.active) throw createHttpError('身份模擬不能終審請假申請。', 403);
       const requestId = String(request.body?.requestId || '').trim();
-      const decision = String(request.body?.decision || '').trim() === 'approved' ? 'approved' : 'rejected';
+      const decision = String(request.body?.decision || '').trim();
+      if (!['approved', 'rejected'].includes(decision)) throw createHttpError('請選擇有效審核結果。', 400);
       const leaveRequest = dbModule.getLeaveRequestById(requestId);
       if (!leaveRequest) throw createHttpError('找不到指定的請假申請。', 404);
       if (leaveRequest.status !== 'pending_admin') {
         throw createHttpError('這張請假申請目前不在管理部複核階段。', 400);
       }
-      const comment = String(request.body?.comment || '').trim();
+      const comment = typeof request.body?.comment === 'string' ? request.body.comment.trim() : '';
+      if (decision === 'rejected' && !comment) throw createHttpError('駁回請填寫原因。', 400);
+      const preview = decisionPreview(dbModule, request.browserSession, 'leave', leaveRequest, 'admin', decision, comment);
+      if (request.body.previewDecision === true) return response.json({
+        success: true, ...preview, employeeId: leaveRequest.employee_id,
+        employeeName: getEmployeeById(leaveRequest.employee_id)?.name || '',
+        startAt: formatTaipeiDateTime(leaveRequest.start_at), endAt: formatTaipeiDateTime(leaveRequest.end_at)
+      });
+      requireConfirmation(request.body.decisionConfirmation, preview.decisionConfirmation);
       dbModule.getSupervisors().transaction(() => {
       dbModule.updateLeaveRequestAdminDecision({
         requestId,
@@ -7059,7 +7087,7 @@ function attachBrowserRoutes(server) {
         target_id: requestId,
         summary: `管理部${decision === 'approved' ? '終審核准' : '終審駁回'}請假申請 ${requestId}`,
         before_data: leaveRequest,
-        after_data: { decision, comment }
+        after_data: { decision, comment, departmentReview: decisionAudit(preview.departmentNotice, decision) }
       }));
       });
       notifyDesktop('leaveRequests', getBrowserSyncMeta(request));
@@ -7099,6 +7127,28 @@ function attachBrowserRoutes(server) {
     if (request.browserSession.role === 'system_admin') return next();
     return requireAdminPermission('admin.leave.settings')(request, response, next);
   };
+  server.get('/api/browser/review-departments/options', requireBrowserSession, requireBrowserRole('employee'), (_request, response) => {
+    response.json({ success: true, departments: dbModule.reviewDepartments.options() });
+  });
+  const reviewDepartmentState = () => ({
+    departments: dbModule.reviewDepartments.list(),
+    employees: dbModule.loadEmployees().filter(e => !e.termination_date || e.termination_date > formatTaipeiDateTime(Date.now()).slice(0, 10))
+      .map(({ id, name, department }) => ({ id, name, department }))
+  });
+  server.get('/api/browser/review-departments', requireBrowserSession, requireSupervisorRoutes, (_request, response) => {
+    response.json({ success: true, ...reviewDepartmentState() });
+  });
+  server.post('/api/browser/review-departments', requireBrowserSession, requireSupervisorRoutes, (request, response) => {
+    try {
+      dbModule.reviewDepartments.save(request.body || {}, request.browserSession.employeeId || '__system_admin__',
+        entry => buildBrowserAuditLogEntry(request, entry));
+      notifyDesktop('leaveSettings', getBrowserSyncMeta(request));
+      notifyDesktop('auditLogs', getBrowserSyncMeta(request));
+      response.json({ success: true, ...reviewDepartmentState(), message: '部門主管提醒已更新。' });
+    } catch (error) {
+      response.status(error.statusCode || 500).json({ success: false, error: error.statusCode ? error.message : '部門主管提醒設定失敗。' });
+    }
+  });
   const supervisorRoutesState = () => {
     const data = { approvalRoutes: dbModule.loadLeaveApprovalRoutes(),
       employees: dbModule.loadEmployees().map(({ id, name, department }) => ({ id, name, department })), departments: dbModule.loadDepartments(),

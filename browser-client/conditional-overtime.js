@@ -312,14 +312,24 @@ async function cotOpenReview(requestId) {
         const canReassign = cotCanSettings() && !state.dashboard?.impersonation?.active && result.canReassign === true && ['pending', 'waiting_supervisor'].includes(review.status);
         const staff = result.employees || cotSettings.data?.employees || [];
         const picker = (name, label, selected) => `<label class="field"><span>${label}</span>${staff.length ? `<select name="${name}"><option value="">請選擇</option>${staff.map(person => `<option value="${cotEscape(person.id)}" ${person.id === selected ? 'selected' : ''}>${cotEscape(person.id)} ${cotEscape(person.name)}</option>`).join('')}</select>` : `<input name="${name}" value="${cotEscape(selected)}" placeholder="員工工號">`}</label>`;
+        const decisionConfirmation = result.decisionConfirmation || result.data?.decisionConfirmation;
+        const departmentNotice = result.departmentNotice || result.data?.departmentNotice;
         const common = (label, required) => `<label class="field"><span>${label}</span><textarea name="reason" maxlength="500" ${required ? 'required' : ''}></textarea></label><label class="cot-check"><input type="checkbox" name="confirm" required>確認送出本次操作</label>`;
         content.removeAttribute('role');
         content.innerHTML = `<p>${cotEscape(cotSubmitterText(row))}</p><p>單號 ${cotEscape(requestId)}${row.employeeName ? ` · ${cotEscape(row.employeeId)} ${cotEscape(row.employeeName)}` : ''}</p>
             ${row.startText && row.endText ? `<p>加班起訖：${cotEscape(row.startText)} 至 ${cotEscape(row.endText)} · ${cotEscape(row.duration_hours)} 小時</p>` : ''}${row.reason ? `<p>加班事由：${cotEscape(row.reason)}</p>` : ''}
             ${row.reviewPolicy ? `<h4>原主管審核</h4>${cotPreviousProgress(row)}` : row.supervisorDecisionText ? `<p>原主管審核：${cotEscape(row.supervisorDecisionText)} ${cotEscape(row.supervisorName)}</p>` : ''}
             <p>${cotEscape(review.status === 'waiting_supervisor' ? cotWaitingLabel : cotLabels[review.status] || '')}</p>${cotEvidence(review.evidence)}<h4>複核歷程</h4>${cotHistory(result.history)}
-            ${canReview ? `<form data-cot-decision class="stack-form"><h4>送出複核決定</h4><label class="field"><span>決定</span><select name="decision" required><option value="">請選擇</option><option value="approved">通過</option><option value="rejected">駁回</option></select></label>${common('複核意見（必填）', true)}<button type="submit" class="primary-btn">送出複核決定</button></form>` : ''}
+            ${canReview ? `<form data-cot-decision class="stack-form"><h4>送出複核決定</h4><label class="field"><span>決定</span><select name="decision" required><option value="">請選擇</option><option value="approved">通過</option><option value="rejected">駁回</option></select></label>${typeof departmentReviewDepartments === 'function' ? departmentReviewDepartments('overtime', row) : ''}<div data-cot-department-notice hidden>${typeof departmentReviewNotice === 'function' ? departmentReviewNotice(departmentNotice) : ''}</div>${common('複核意見（必填）', true)}<button type="submit" class="primary-btn">送出複核決定</button></form>` : ''}
             ${canReassign ? `<form data-cot-reassign class="stack-form"><h4>改派複核人</h4><div class="cot-reviewer-pair">${picker('primary', '主複核人', review.reviewerIds?.[0])}<div>${picker('backup', '備援複核人', review.reviewerIds?.[1])}${cotBackupHint('reassign')}</div></div>${common('改派原因', true)}<button type="submit" class="primary-btn">確認改派</button></form>` : ''}`;
+        dialog.addEventListener('change', event => {
+            if (event.target.name === 'decision') {
+                const notice = dialog.querySelector('[data-cot-department-notice]');
+                if (notice) notice.hidden = event.target.value !== 'approved';
+                const confirmation = dialog.querySelector('[data-cot-decision] input[name="confirm"]');
+                if (confirmation) confirmation.checked = false;
+            }
+        });
         dialog.addEventListener('submit', async event => {
             event.preventDefault();
             if (busy || !live() || !event.target.reportValidity()) return;
@@ -332,7 +342,10 @@ async function cotOpenReview(requestId) {
             if (!isDecision && (!primary || primary === backup || !reason)) { error.textContent = '請填主複核人與原因；備援須為不同員工。'; return; }
             if (isDecision && !reason) { error.textContent = '請填寫複核意見。'; return; }
             const body = { revision: review.revision, confirm: fields.has('confirm'), ...(isDecision ? { decision: fields.get('decision'), comment: reason } : { reviewerIds: [primary, backup].filter(Boolean), reason }) };
-            if (isDecision && body.decision === 'approved' && !confirmRequestReviewApproval('overtime', row)) return;
+            if (isDecision) {
+                if (!decisionConfirmation) { error.textContent = '缺少最新確認資訊，請關閉後重新開啟複核。'; return; }
+                body.decisionConfirmation = decisionConfirmation;
+            }
             if (!live()) return;
             busy = true; error.textContent = '';
             const controls = [...dialog.querySelectorAll('input,select,textarea,button')];

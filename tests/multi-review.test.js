@@ -1,3 +1,4 @@
+const { fetchConfirmedReview } = require('./fixtures/confirmed-review');
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
 const Database = require('better-sqlite3');
@@ -7,8 +8,8 @@ test('multi-review snapshots, partial decisions, veto, audit rollback, proxy and
     const fixture = await startFixture(), { db, url } = fixture, sql = new Database(fixture.databasePath);
     t.after(async () => { sql.close(); await fixture.close(); });
     db.setSetting('browserSecuritySettings', { deviceBindingEnabled: false, gpsRequiredOnPunch: false });
-    async function request(route, body, token) {
-        const response = await fetch(url + '/api/browser' + route, { method: body ? 'POST' : 'GET', headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) }, body: body ? JSON.stringify(body) : undefined });
+    async function request(route, body, token, raw = false) {
+        const response = await (raw ? fetch : fetchConfirmedReview)(url + '/api/browser' + route, { method: body ? 'POST' : 'GET', headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) }, body: body ? JSON.stringify(body) : undefined });
         return { status: response.status, ...await response.json() };
     }
     const tokens = {};
@@ -30,7 +31,7 @@ test('multi-review snapshots, partial decisions, veto, audit rollback, proxy and
         assert.equal(result.status, 200, JSON.stringify(result));
         return (kind === 'leave' ? db.queryLeaveRequests : db.queryOvertimeRequests)({ employeeId: 'E001', limit: null }).find((r) => r.start_at === Date.parse(`${date}T18:00:00+08:00`));
     }
-    const vote = (kind, id, actor, decision = 'approved') => request(`/employee/${kind}/supervisor-decision`, { requestId: id, decision, comment: `${actor} ${decision}` }, tokens[actor]);
+    const vote = (kind, id, actor, decision = 'approved', raw = false) => request(`/employee/${kind}/supervisor-decision`, { requestId: id, decision, comment: `${actor} ${decision}` }, tokens[actor], raw);
     setPolicy('any');
     for (const changes of [{ mode: 'required', requiredSupervisorIds: [] }, { mode: 'required', requiredSupervisorIds: ['E001'] },
         { mode: 'any', requiredSupervisorIds: ['A001'] }, { supervisorIds: ['A001', 'A001'] }, { supervisorIds: ['E001'] }]) {
@@ -45,7 +46,7 @@ test('multi-review snapshots, partial decisions, veto, audit rollback, proxy and
             const row = await create(kind), before = JSON.stringify(workflow.state(kind, row.id));
             setPolicy('any');
             assert.equal(JSON.stringify(workflow.state(kind, row.id)), before, 'future policies do not rewrite submitted cases');
-            assert.equal((await vote(kind, row.id, 'E001')).status, 403);
+            assert.equal((await vote(kind, row.id, 'E001', 'approved', true)).status, 403);
             assert.equal((await vote(kind, row.id, 'A001', 'invalid')).status, 400);
             assert.equal((await vote(kind, row.id, 'A001')).status, 200);
             assert.equal(get(kind, row.id).status, 'pending_supervisor');
@@ -54,7 +55,7 @@ test('multi-review snapshots, partial decisions, veto, audit rollback, proxy and
             assert.equal(step.status, 'pending'); assert.equal(step.decided_at, null);
             assert.ok(!db[kind === 'leave' ? 'queryLeaveRequests' : 'queryOvertimeRequests']({ supervisorId: 'A001', status: 'pending_supervisor', limit: null }).some((r) => r.id === row.id));
             assert.ok(db[kind === 'leave' ? 'queryLeaveRequests' : 'queryOvertimeRequests']({ supervisorId: 'D001', status: 'pending_supervisor', limit: null }).some((r) => r.id === row.id));
-            assert.equal((await vote(kind, row.id, 'A001')).status, 403);
+            assert.equal((await vote(kind, row.id, 'A001', 'approved', true)).status, 403);
             assert.equal((await vote(kind, row.id, 'A002')).status, 200);
             assert.equal(get(kind, row.id).status, 'pending_supervisor', 'optional approval cannot replace required approvals');
             const snapshot = () => JSON.stringify([get(kind, row.id), workflow.state(kind, row.id), sql.prepare(`SELECT * FROM ${kind}_approval_steps WHERE request_id = ?`).all(row.id)]);
@@ -66,18 +67,18 @@ test('multi-review snapshots, partial decisions, veto, audit rollback, proxy and
             assert.equal(failure.status, 500); assert.equal(snapshot(), rollback);
             assert.equal((await vote(kind, row.id, 'D001')).status, 200);
             assert.equal(get(kind, row.id).status, kind === 'leave' ? 'pending_admin' : 'approved');
-            assert.equal((await vote(kind, row.id, 'A002', 'rejected')).status, 403);
+            assert.equal((await vote(kind, row.id, 'A002', 'rejected', true)).status, 403);
         });
         await t.test(`${kind}: any approval completes and any pending reviewer can veto required flow`, async () => {
             setPolicy('any'); const any = await create(kind);
             assert.equal((await vote(kind, any.id, 'A002')).status, 200);
             assert.equal(get(kind, any.id).status, kind === 'leave' ? 'pending_admin' : 'approved');
-            assert.equal((await vote(kind, any.id, 'D001', 'rejected')).status, 403);
+            assert.equal((await vote(kind, any.id, 'D001', 'rejected', true)).status, 403);
             setPolicy('required', ['A001', 'D001']); const veto = await create(kind);
             assert.equal((await vote(kind, veto.id, 'A001')).status, 200);
             assert.equal((await vote(kind, veto.id, 'A002', 'rejected')).status, 200);
             assert.equal(get(kind, veto.id).status, 'rejected');
-            assert.equal((await vote(kind, veto.id, 'D001')).status, 403);
+            assert.equal((await vote(kind, veto.id, 'D001', 'approved', true)).status, 403);
         });
     }
     await t.test('proxy cannot bypass multiple required reviewers; snapshots survive backup', async () => {

@@ -1,3 +1,4 @@
+const { fetchConfirmedReview } = require('./fixtures/confirmed-review');
 const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
 const fs = require('node:fs');
@@ -18,8 +19,8 @@ test('batch proxy, shared routes and individual browser punching preserve scope 
     const assigned = db.getSupervisors();
     roster.forEach((e) => assigned.saveAssignments({ employeeId: e.id, supervisorIds: ['A001'], reason: 'test scope',
         revision: assigned.assignmentsState().employees.find((row) => row.id === e.id).revision }, (entry) => ({ ...entry, actor_id: 'system' })));
-    async function request(route, body, token) {
-        const result = await fetch(url + '/api/browser' + route, { method: body ? 'POST' : 'GET',
+    async function request(route, body, token, raw = false) {
+        const result = await (raw ? fetch : fetchConfirmedReview)(url + '/api/browser' + route, { method: body ? 'POST' : 'GET',
             headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) }, body: body ? JSON.stringify(body) : undefined });
         return { status: result.status, ...await result.json() };
     }

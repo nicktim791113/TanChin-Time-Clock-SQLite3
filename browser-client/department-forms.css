@@ -1,0 +1,31 @@
+.department-forms {
+    display: grid;
+    gap: 8px;
+    padding: 12px;
+    border: 1px solid var(--border-color, #d5dce5);
+    border-radius: 8px;
+    min-width: 0;
+}
+.department-forms p { margin: 0; font-size: .9rem; }
+.department-forms p:empty, .department-forms [data-department-people]:empty { display: none; }
+.department-forms .field { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr); gap: 6px; }
+.department-forms .field span { grid-column: 1 / -1; }
+.department-forms select, .department-forms input, .department-person select { min-width: 0; max-width: 100%; width: 100%; box-sizing: border-box; }
+.department-forms [data-department-own] { justify-self: start; }
+.department-person { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: center; gap: 6px; }
+.department-person small { grid-column: 1 / -1; }
+[data-employee-reasons="online"] .employee-reason-item {
+    display: grid;
+    grid-template-columns: minmax(0, 3fr) minmax(10rem, 1fr);
+    gap: 12px;
+    align-items: center;
+    border-top: 1px solid var(--border-color, #d5dce5);
+    padding-block: 6px;
+}
+.employee-reason-item .department-person { grid-template-columns: minmax(0, 1fr); }
+.department-warning-dialog { width: min(38rem, calc(100% - 3rem)); max-height: 80vh; overflow: auto; border-radius: .7rem; }
+.department-warning-dialog li { margin: .6rem 0; }
+.department-warning-dialog::backdrop { background: #0008; }
+@media (max-width: 680px) {
+    .department-person, .department-forms .field, [data-employee-reasons="online"] .employee-reason-item { grid-template-columns: minmax(0, 1fr); }
+}

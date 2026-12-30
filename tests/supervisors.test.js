@@ -1,3 +1,4 @@
+const { fetchConfirmedReview } = require('./fixtures/confirmed-review');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -40,8 +41,8 @@ test('explicit supervisor APIs enforce multiple supervisors, scope, final review
     employees.find((e) => e.id === 'A002').department = 'Another department';
     db.saveEmployees(employees);
     db.saveLeaveApprovalRoutes([{ department: 'Test', supervisor_id: 'A001', enabled: true }, { department: 'Another department', supervisor_id: 'D001', enabled: true }]);
-    async function request(route, body, token) {
-        const response = await fetch(url + '/api/browser' + route, { method: body ? 'POST' : 'GET', headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) }, body: body ? JSON.stringify(body) : undefined });
+    async function request(route, body, token, raw = false) {
+        const response = await (raw ? fetch : fetchConfirmedReview)(url + '/api/browser' + route, { method: body ? 'POST' : 'GET', headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) }, body: body ? JSON.stringify(body) : undefined });
         return { status: response.status, ...await response.json() };
     }
     async function login(id, secret, role = 'employee') {
@@ -96,7 +97,7 @@ test('explicit supervisor APIs enforce multiple supervisors, scope, final review
     await t.test('proxy leave records real actor and supervisor approval but still requires management final review', async () => {
         assert.equal((await request('/employee/supervisor/leave', { ...leaveBody, confirmApproval: false }, second.token)).status, 400);
         assert.equal((await request('/employee/supervisor/leave', { ...leaveBody, proxyReason: '' }, second.token)).status, 400);
-        assert.equal((await request('/employee/supervisor/leave', { ...leaveBody, employeeId: 'D001' }, second.token)).status, 403);
+        assert.equal((await request('/employee/supervisor/leave', { ...leaveBody, employeeId: 'D001' }, second.token, true)).status, 403);
         const result = await request('/employee/supervisor/leave', leaveBody, second.token);
         assert.equal(result.status, 200);
         leaveId = result.requestId;
@@ -242,7 +243,7 @@ test('explicit supervisor APIs enforce multiple supervisors, scope, final review
         const before = inspection.prepare('SELECT * FROM leave_requests ORDER BY id').all();
         assert.equal((await assign(['A001'])).status, 200);
         assert.equal((await getProxy(second.token)).status, 403);
-        assert.equal((await request('/employee/supervisor/leave', leaveBody, second.token)).status, 403);
+        assert.equal((await request('/employee/supervisor/leave', leaveBody, second.token, true)).status, 403);
         assert.deepEqual(inspection.prepare('SELECT * FROM leave_requests ORDER BY id').all(), before);
     });
     await t.test('deleted supervisor does not regain authorization if their id is reused', () => {
@@ -257,8 +258,8 @@ test('card proxy preserves any/required reviews, bound-device revocation, delega
     const fixture = await startFixture(), { db, url } = fixture;
     t.after(() => fixture.close());
     db.setSetting('browserSecuritySettings', { deviceBindingEnabled: true, maxDevicesPerEmployee: 4, gpsRequiredOnPunch: false });
-    const request = async (route, body, token) => {
-        const response = await fetch(url + '/api/browser' + route, { method: body ? 'POST' : 'GET',
+    const request = async (route, body, token, raw = false) => {
+        const response = await (raw ? fetch : fetchConfirmedReview)(url + '/api/browser' + route, { method: body ? 'POST' : 'GET',
             headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) }, body: body ? JSON.stringify(body) : undefined });
         return { status: response.status, ...await response.json() };
     };
@@ -299,13 +300,13 @@ test('card proxy preserves any/required reviews, bound-device revocation, delega
     }
     assign([]);
     for (const route of reads) assert.equal((await request(route, null, card.token)).status, 403);
-    assert.equal((await request('/employee/supervisor/leave', period, card.token)).status, 403);
+    assert.equal((await request('/employee/supervisor/leave', period, card.token, true)).status, 403);
     assign(['A001']);
     db.deleteEmployeeDevice('A001', 'card-proxy-device');
     const before = db.countLeaveRequests({ employeeId: 'E001' });
     for (const route of reads) assert.equal((await request(route, null, card.token)).status, 403);
-    for (const kind of ['leave', 'overtime']) assert.equal((await request(`/employee/supervisor/${kind}`, period, card.token)).status, 403);
-    assert.equal((await request('/employee/supervisor/leave/withdraw', { requestId: lastLeave.id, updatedAt: lastLeave.updated_at, reason: 'Blocked after device removal' }, card.token)).status, 403);
+    for (const kind of ['leave', 'overtime']) assert.equal((await request(`/employee/supervisor/${kind}`, period, card.token, true)).status, 403);
+    assert.equal((await request('/employee/supervisor/leave/withdraw', { requestId: lastLeave.id, updatedAt: lastLeave.updated_at, reason: 'Blocked after device removal' }, card.token, true)).status, 403);
     assert.equal((await request('/employee/supervisor/meals/choice', { employeeId: 'E001', date: '2027-03-01', eating: false, reason: 'Blocked after device removal' }, card.token)).status, 403);
     assert.equal(db.countLeaveRequests({ employeeId: 'E001' }), before);
     assert.equal(db.getLeaveRequestById(lastLeave.id).status, 'pending_supervisor');
@@ -342,7 +343,7 @@ test('card proxy preserves any/required reviews, bound-device revocation, delega
     for (const route of ['/employee/supervisor/overtime', '/employee/supervisor/leave/withdraw', '/employee/supervisor/meals/choice']) {
         assert.equal((await request(route, period, developer.token)).status, 403);
     }
-    assert.equal((await request('/employee/supervisor/leave', period, developer.token)).status, 403);
+    assert.equal((await request('/employee/supervisor/leave', period, developer.token, true)).status, 403);
 });
 
 test('supervisor UI escapes staff text, uses inline withdrawal and discards stale cross-account responses', async () => {

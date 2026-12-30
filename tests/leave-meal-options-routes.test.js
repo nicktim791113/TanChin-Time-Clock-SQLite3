@@ -1,3 +1,4 @@
+const { fetchConfirmedReview } = require('./fixtures/confirmed-review');
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const Database = require('better-sqlite3');
@@ -10,8 +11,8 @@ test('leave lunch selection preserves employee/proxy scope, deadline, complete r
     t.after(async () => { sql.close(); await fixture.close(); });
     db.setSetting('browserSecuritySettings', { deviceBindingEnabled: false, gpsRequiredOnPunch: false });
     db.saveLeaveApprovalRoutes([{ department: '*', supervisor_id: 'A001', enabled: true }]);
-    const api = async (route, token, body) => {
-        const response = await fetch(fixture.url + '/api/browser' + route, { method: body ? 'POST' : 'GET', headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) }, ...(body ? { body: JSON.stringify(body) } : {}) });
+    const api = async (route, token, body, raw = false) => {
+        const response = await (raw ? fetch : fetchConfirmedReview)(fixture.url + '/api/browser' + route, { method: body ? 'POST' : 'GET', headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) }, ...(body ? { body: JSON.stringify(body) } : {}) });
         return { status: response.status, ...await response.json() };
     };
     const login = async (employeeId, secret) => {
@@ -46,7 +47,7 @@ test('leave lunch selection preserves employee/proxy scope, deadline, complete r
         assert.equal(options.options[0].participates, true);
         const boundary = await api('/employee/leave/meal-options', employee, body('2035-01-01', { leaveSegments: [period('2035-01-01', '11:20', '12:20', 1), period('2035-01-01', '13:00', '14:00', 1)] }));
         assert.deepEqual(boundary.options, [], 'touching lunch endpoints does not cancel lunch');
-        assert.equal((await api('/employee/supervisor/leave/meal-options', supervisor, body('2035-01-01', { employeeIds: ['D001'] }))).status, 403);
+        assert.equal((await api('/employee/supervisor/leave/meal-options', supervisor, body('2035-01-01', { employeeIds: ['D001'] }), true)).status, 403);
         assert.equal(count(), 0);
     });
     await t.test('exact dates cancel immediately and withdrawing leave never restores lunch', async () => {
@@ -61,7 +62,7 @@ test('leave lunch selection preserves employee/proxy scope, deadline, complete r
         const before = count();
         assert.equal((await api('/employee/leave/request', employee, body('2035-01-03', { mealOptOuts: [choice('2035-01-03', 'A002')] }))).status, 403);
         assert.equal((await api('/employee/leave/request', employee, body('2035-01-03', { mealOptOuts: [choice('2035-01-04')] }))).status, 400);
-        assert.equal((await api('/employee/supervisor/leave', supervisor, body('2035-01-03', { employeeIds: ['E001'], proxyReason: 'Assist', confirmApproval: true, mealOptOuts: [choice('2035-01-03', 'A002')] }))).status, 403);
+        assert.equal((await api('/employee/supervisor/leave', supervisor, body('2035-01-03', { employeeIds: ['E001'], proxyReason: 'Assist', confirmApproval: true, mealOptOuts: [choice('2035-01-03', 'A002')] }), true)).status, 403);
         assert.equal(count(), before); assert.equal(eating('2035-01-03'), true);
     });
     await t.test('a closed order returns 409 and can be bypassed only by removing the meal selection', async () => {

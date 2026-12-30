@@ -1,3 +1,4 @@
+const { fetchConfirmedReview } = require('./fixtures/confirmed-review');
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
 const { buildCalendar } = require('../request-calendar');
@@ -41,8 +42,8 @@ test('employee, management and delegated calendars plus meal warnings use select
     t.after(() => fixture.close());
     db.setSetting('browserSecuritySettings', { deviceBindingEnabled: false, gpsRequiredOnPunch: false });
     db.saveLeaveApprovalRoutes([{department:'*',supervisor_id:'A001',enabled:true}]);
-    const api = async (route, token, body) => {
-        const response = await fetch(fixture.url + '/api/browser' + route, { method: body ? 'POST' : 'GET',
+    const api = async (route, token, body, raw = false) => {
+        const response = await (raw ? fetch : fetchConfirmedReview)(fixture.url + '/api/browser' + route, { method: body ? 'POST' : 'GET',
             headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
             ...(body ? { body: JSON.stringify(body) } : {}) });
         return { status: response.status, ...await response.json() };
@@ -118,7 +119,7 @@ test('employee, management and delegated calendars plus meal warnings use select
     const before = db.countLeaveRequests();
     assert.equal((await api('/employee/supervisor/leave', supervisor.token, proxyBody)).status, 409);
     assert.equal(db.countLeaveRequests(), before, 'conflicting batch must insert no rows');
-    assert.equal((await api('/employee/supervisor/leave', supervisor.token, { ...proxyBody, employeeIds: ['E001', 'D001'] })).status, 403);
+    assert.equal((await api('/employee/supervisor/leave', supervisor.token, { ...proxyBody, employeeIds: ['E001', 'D001'] }, true)).status, 403);
     assert.equal(db.countLeaveRequests(), before, 'unauthorized batch must insert no rows');
     assert.equal((await api('/employee/supervisor?month=2026-10&employeeId=D001', supervisor.token)).status, 403);
 

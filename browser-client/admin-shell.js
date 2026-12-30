@@ -27,7 +27,7 @@ function installAdminPageFrame() {
     header.querySelector('h3').textContent = conditional ? '條件複核' : frame[0];
     let actions = header.querySelector('.badge-row');
     if (!actions) { actions = document.createElement('div'); actions.className = 'badge-row'; header.querySelector('.list-toolbar').append(actions); }
-    if (conditional) { header.querySelector('.admin-page-refresh')?.remove(); return; }
+    if (conditional || (section === 'supervisors' && root.querySelector('#review-department-settings'))) { header.querySelector('.admin-page-refresh')?.remove(); return; }
     const refreshes = [...root.querySelectorAll(adminRefreshSelector)];
     // Prefer a newly painted module's control, so loading/permission disabled state stays current.
     let refresh = refreshes.find((button) => !header.contains(button)) || refreshes[0];

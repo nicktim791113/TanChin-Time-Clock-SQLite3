@@ -1,4 +1,5 @@
 const crypto = require('node:crypto');
+const { confirmation, requireConfirmation, decisionAudit } = require('./review-confirmation');
 const { monthRange, buildCalendar } = require('./request-calendar');
 const { proxyReason, requirePersonalSupervisor, isSupervisorSimulation } = require('./supervisor-management');
 const { normalizeLeaveDateSelection, leaveOverlapsRange, getLeaveDateSegments } = require('./leave-date-selection');
@@ -183,9 +184,14 @@ function attachSupervisorRoutes(server, context) {
             if (kind === 'leave' && !type) fail('請選擇有效假別。');
             const now = Date.now();
             const actorId = request.browserSession.employeeId;
+            const departments = body.requestDepartmentIds === undefined ? {} : body.requestDepartmentIds;
+            const targetIds = new Set(targets.map(target => target.id));
+            if (!departments || typeof departments !== 'object' || Array.isArray(departments) ||
+                Object.keys(departments).some(id => !targetIds.has(id))) fail('請核對每位代辦員工的申請部門。');
             const batchId = crypto.randomUUID();
             const records = targets.map((target) => ({ id: `${kind}_${now}_${crypto.randomBytes(8).toString('hex')}`, employee_id: target.id,
                 applicant_id: actorId, applicant_role: 'supervisor_proxy', proxy_reason: reason, ...period,
+                ...db.reviewDepartments.resolve(Object.hasOwn(departments, target.id) ? departments[target.id] : ''),
                 ...(kind === 'overtime' ? { conditional_review_fingerprint: body.conditionalReviewFingerprints?.[target.id] } : {}),
                 reason: requestReasons.get(target.id),
                 status: 'pending_supervisor', supervisor_id: null,
@@ -193,6 +199,7 @@ function attachSupervisorRoutes(server, context) {
                 approval_mode: 'supervisor_proxy', created_at: now, updated_at: now,
                 ...(type ? { leave_type_id: type.id, daily_hours: period.daily_hours ?? body.dailyHours,
                     explicit_duration_hours: period.date_selection_mode === 'explicit_dates' ? period.duration_hours : body.durationHours || '' } : {}) }));
+            let preview;
             store().transaction(() => {
                 const staff = new Set(db.loadEmployees().map(employee => employee.id));
                 const overlap = kind === 'leave' ? db.hasOverlappingLeaveRequest : db.hasOverlappingOvertimeRequest;
@@ -207,6 +214,27 @@ function attachSupervisorRoutes(server, context) {
                 });
                 const conflicts = targets.filter((target) => overlap(target.id, period.start_at, period.end_at, '', kind === 'leave' ? period : undefined));
                 if (conflicts.length) fail(`${conflicts.map((e) => `${e.id} ${e.name}`).join('、')} 這段時間已有待審或已核准的申請；整批未建立。`, 409);
+                const notices = new Map();
+                if (autoIds.length || body.previewDepartments === true || body.departmentConfirmation !== undefined) {
+                    const departmentWarnings = [];
+                    records.forEach((record, index) => {
+                        if (!autoIds.includes(record.employee_id)) return;
+                        const notice = db.reviewDepartments.notice(record, actorId, kind);
+                        notices.set(record.employee_id, notice);
+                        if (notice.code !== 'matched') departmentWarnings.push({
+                            employeeId: record.employee_id, employeeName: targets[index].name, ...notice
+                        });
+                    });
+                    const { previewDepartments, departmentConfirmation, ...submitted } = body;
+                    const expected = confirmation(request.browserSession, ['auto', kind], [submitted,
+                        records.map(r => [r.employee_id, r.requestDepartmentId, r.requestDepartmentName, r.review_policy]),
+                        [...notices]]);
+                    if (previewDepartments === true) {
+                        preview = { departmentWarnings, departmentConfirmation: expected };
+                        return;
+                    }
+                    requireConfirmation(departmentConfirmation, expected);
+                }
                 records.forEach((record, index) => {
                     (kind === 'leave' ? db.createLeaveRequest : db.createOvertimeRequest)(record);
                     if (autoIds.includes(record.employee_id)) {
@@ -225,9 +253,11 @@ function attachSupervisorRoutes(server, context) {
                     const savedRecord = kind === 'leave' ? db.getLeaveRequestById(record.id) : db.getOvertimeRequestById(record.id);
                     db.addAuditLog(auditEntry(request, { action: 'supervisor_proxy_create', target_type: `${kind}_request`, target_id: record.id,
                         summary: `指定主管代 ${target.id} ${target.name} 申請${kind === 'leave' ? '請假' : '加班'}（${savedRecord.status === 'pending_supervisor' ? '待主管審核' : savedRecord.status === 'pending_admin' ? '送管理部終審' : savedRecord.status === 'pending_additional' ? '待額外複核' : '已核准'}）：${reason}`,
-                        after_data: { ...savedRecord, autoApproveRequested: autoIds.includes(record.employee_id), batchId, batchSize: targets.length } }));
+                        after_data: { ...savedRecord, autoApproveRequested: autoIds.includes(record.employee_id), batchId, batchSize: targets.length,
+                            ...(notices.has(record.employee_id) ? { departmentReview: decisionAudit(notices.get(record.employee_id), 'approved') } : {}) } }));
                 });
             });
+            if (preview) return response.json({ success: true, ...preview });
             notify(request, kind === 'leave' ? 'leaveRequests' : 'overtimeRequests');
             if (kind === 'leave' && body.mealOptOuts?.length) notify(request, 'meals');
             response.json({ success: true, requestId: records[0].id, requestIds: records.map((row) => row.id), createdCount: records.length,

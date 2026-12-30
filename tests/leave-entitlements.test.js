@@ -1,3 +1,4 @@
+const { fetchConfirmedReview } = require('./fixtures/confirmed-review');
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
 const Database = require('better-sqlite3');
@@ -21,8 +22,8 @@ test('employee leave entitlements preserve history and enforce accounting, impor
         db.createLeaveRequest({ id, employee_id: 'E001', leave_type_id: type, start_at: Date.parse(`${startDate}T09:00:00+08:00`), end_at: Date.parse(`${endDate}T18:00:00+08:00`),
             duration_hours: 8, status: 'approved', supervisor_id: 'A001', reason: 'Historical record', created_at: 1, updated_at: 1, ...extra });
     }
-    async function request(route, body, token) {
-        const response = await fetch(url + '/api/browser' + route, { method: body ? 'POST' : 'GET', headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) }, body: body ? JSON.stringify(body) : undefined });
+    async function request(route, body, token, raw = false) {
+        const response = await (raw ? fetch : fetchConfirmedReview)(url + '/api/browser' + route, { method: body ? 'POST' : 'GET', headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) }, body: body ? JSON.stringify(body) : undefined });
         return { status: response.status, ...await response.json() };
     }
     async function login(employeeId, secret, role = 'employee') {
@@ -59,7 +60,7 @@ test('employee leave entitlements preserve history and enforce accounting, impor
         const grants = db.getSupervisors(); grants.saveAssignments({ employeeId: 'E001', supervisorIds: ['A001'], reason: 'Proxy assignment', revision: grants.assignmentsState().employees.find((e) => e.id === 'E001').revision }, audit);
         const result = await request('/employee/supervisor/leave', { ...period, startDate: '2026-10-22', endDate: '2026-10-22', employeeIds: ['E001'], proxyReason: 'Assistance', confirmApproval: true, autoApproveEmployeeIds:['E001'] }, supervisor);
         assert.equal(result.status, 200); assert.equal(balance().heldHours, 8);
-        assert.equal((await request('/admin/leave/final-decision', { requestId: result.requestId, decision: 'rejected' }, admin)).status, 200);
+        assert.equal((await request('/admin/leave/final-decision', { requestId: result.requestId, decision: 'rejected', comment: 'Fixture rejection reason' }, admin)).status, 200);
         assert.equal(balance().heldHours, 0);
     });
     await t.test('same-ID paper correction and cancellation update usage delta; failed audit rolls back charges and record', async () => {
