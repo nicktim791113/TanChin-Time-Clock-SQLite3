@@ -91,15 +91,17 @@ function attachConditionalOvertimeRoutes(server, { db, requireSession, hasPermis
         validateBoundDevice(session);
         const body = request.body || {};
         if (body.confirm !== true || typeof body.comment !== 'string' || !body.comment.trim() || body.comment.trim().length > 500) fail('請填寫複核意見（最多 500 字）並確認。');
-        const row = db.getOvertimeRequestById(request.params.id);
-        if (!row || !row.additionalReview) fail('找不到追加複核案件。', 404);
-        if (body.revision !== row.additionalReview.revision) fail('追加複核資料已變更，請重新讀取。', 409);
-        if (!store().canReview(row, session.employeeId)) fail('只有本案獨立追加複核人可以操作。', 403);
-        const preview = decisionPreview(db, session, 'overtime', row, 'additional');
-        requireConfirmation(body.decisionConfirmation, preview.decisionConfirmation);
-        store().decide({ ...body, requestId: request.params.id }, session.employeeId, entry => auditEntry(request, {
-            ...entry, after_data: { ...entry.after_data, departmentReview: decisionAudit(preview.departmentNotice, body.decision) }
-        }));
+        db.getSupervisors().transaction(() => {
+            const row = db.getOvertimeRequestById(request.params.id);
+            if (!row || !row.additionalReview) fail('找不到追加複核案件。', 404);
+            if (body.revision !== row.additionalReview.revision) fail('追加複核資料已變更，請重新讀取。', 409);
+            if (!store().canReview(row, session.employeeId)) fail('只有本案獨立追加複核人可以操作。', 403);
+            const preview = decisionPreview(db, session, 'overtime', row, 'additional');
+            requireConfirmation(body.decisionConfirmation, preview.decisionConfirmation);
+            store().decide({ ...body, requestId: request.params.id }, session.employeeId, entry => auditEntry(request, {
+                ...entry, after_data: { ...entry.after_data, departmentReview: decisionAudit(preview.departmentNotice, body.decision) }
+            }));
+        });
         notify(request);
         return { record: formatted(db.getOvertimeRequestById(request.params.id), session), message: '額外複核結果已儲存。' };
     }));

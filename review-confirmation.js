@@ -12,7 +12,7 @@ function confirmation(session, scope, context) {
 }
 
 function requireConfirmation(actual, expected) {
-    if (actual !== expected) throw Object.assign(new Error('申請或部門設定已變更，請重新核對後再確認。'), { statusCode: 409 });
+    if (actual !== expected) throw Object.assign(new Error('申請、員工或部門設定已變更，請重新核對後再確認。'), { statusCode: 409 });
 }
 
 function effectOfVote(kind, row, policy, actorId, decision, stage) {
@@ -29,14 +29,16 @@ function effectOfVote(kind, row, policy, actorId, decision, stage) {
 
 function decisionPreview(db, session, kind, row, stage, decision, comment) {
     const actor = session.employeeId;
-    const policy = db.getReviewWorkflow().state(kind, row.id);
+    const workflow = db.getReviewWorkflow();
+    const subject = workflow.subjectIdentity(row.employee_id, row.created_at);
+    const policy = workflow.state(kind, row.id);
     const departmentNotice = stage === 'admin' || decision === 'rejected'
         ? { code: 'not_applicable', message: '', requestDepartmentId: row.requestDepartmentId || '',
             requestDepartmentName: row.requestDepartmentName || '' }
         : db.reviewDepartments.notice(row, actor, kind);
     const effect = effectOfVote(kind, row, policy, actor, decision, stage);
     const decisionConfirmation = confirmation(session, [kind, stage], [
-        row.id, row.employee_id, row.updated_at, row.status, row.start_at, row.end_at, row.supervisor_id,
+        row.id, subject, row.created_at, row.updated_at, row.status, row.start_at, row.end_at, row.supervisor_id,
         row.additionalReview?.revision, policy, departmentNotice, decision, comment, effect
     ]);
     return { departmentNotice, decisionConfirmation, effect };

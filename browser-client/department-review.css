@@ -1,5 +1,6 @@
 .department-review-departments { display: block; margin-top: .4rem; white-space: normal; }
 .department-review-confirmation {
+    scroll-margin-block-end: 80px; /* keep the confirmation above the floating back-to-top button */
     color: var(--text-primary, #153650);
     padding: 12px 16px;
     border: 1px solid #adc8dd;

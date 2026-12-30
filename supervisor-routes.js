@@ -204,6 +204,8 @@ function attachSupervisorRoutes(server, context) {
                 const staff = new Set(db.loadEmployees().map(employee => employee.id));
                 const overlap = kind === 'leave' ? db.hasOverlappingLeaveRequest : db.hasOverlappingOvertimeRequest;
                 targets.forEach((target) => targetFor(request, target.id));
+                // Validate all recipients before any insert, including those without auto-approval.
+                const subjects = records.map(record => db.getReviewWorkflow().subjectIdentity(record.employee_id, record.created_at));
                 records.forEach(record => {
                     const eligibility = autoApprovalFor(record.employee_id, actorId, staff);
                     if (!eligibility.valid) fail(record.employee_id + ' 尚未設定有效審核主管，整批未建立。', 409);
@@ -222,11 +224,11 @@ function attachSupervisorRoutes(server, context) {
                         const notice = db.reviewDepartments.notice(record, actorId, kind);
                         notices.set(record.employee_id, notice);
                         if (notice.code !== 'matched') departmentWarnings.push({
-                            employeeId: record.employee_id, employeeName: targets[index].name, ...notice
+                            employeeId: record.employee_id, employeeName: subjects[index].name, ...notice
                         });
                     });
                     const { previewDepartments, departmentConfirmation, ...submitted } = body;
-                    const expected = confirmation(request.browserSession, ['auto', kind], [submitted,
+                    const expected = confirmation(request.browserSession, ['auto', kind], [submitted, subjects,
                         records.map(r => [r.employee_id, r.requestDepartmentId, r.requestDepartmentName, r.review_policy]),
                         [...notices]]);
                     if (previewDepartments === true) {

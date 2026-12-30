@@ -22,6 +22,19 @@ function createReviewWorkflow(sql) {
     // Personal access belongs to the current holder of the employee number.
     // Check both identities and any proxy assignment before pagination or direct lookup.
     const removedAt = id => sql.prepare('SELECT after_at FROM request_review_epochs WHERE employee_id=?').get(id)?.after_at;
+    // An employee number may be reissued. Keep this snapshot internal to the confirmation
+    // and apply the same removal boundary as personal history, even after a fresh preview.
+    const subjectIdentity = (id, createdAt) => {
+        const employee = sql.prepare('SELECT id,name,department,hire_date,termination_date FROM employees WHERE id=?').get(id);
+        const cutoff = removedAt(id);
+        if (!employee || (cutoff != null && !(createdAt > cutoff))) {
+            fail('原申請對象已移除或工號已重新使用，請重新核對員工。此次操作未儲存。', 409);
+        }
+        if (employee.termination_date && employee.termination_date <= new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Taipei' })) {
+            fail('申請對象已離職，請重新核對員工。此次操作未儲存。', 409);
+        }
+        return { ...employee, removedAt: cutoff ?? null };
+    };
     const currentSubject = table => `${table}.created_at > COALESCE((SELECT after_at FROM request_review_epochs WHERE employee_id=${table}.employee_id),-1)`;
     const personalFilter = (kind, actorId) => {
         const table = kind === 'leave' ? 'leave_requests' : 'overtime_requests';
@@ -65,6 +78,6 @@ function createReviewWorkflow(sql) {
         sql.prepare('UPDATE request_review_votes SET revoked = 1 WHERE reviewer_id = ?').run(id);
         sql.prepare('INSERT OR REPLACE INTO request_review_epochs VALUES (?, ?)').run(id, Date.now());
     });
-    return { state, snapshot, filter, canReview, vote, removeEmployees, personalFilter, canAccessPersonal, currentSubject, removedAt };
+    return { state, snapshot, filter, canReview, vote, removeEmployees, personalFilter, canAccessPersonal, currentSubject, removedAt, subjectIdentity };
 }
 module.exports = { createReviewWorkflow };
