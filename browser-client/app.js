@@ -7572,6 +7572,8 @@ function getExternalApiPermissionLabel(code, permissions = getExternalApiPermiss
 function getExternalApiPermissionCodeForRoute(route = {}) {
     const path = String(route.path || "").split("?")[0];
     const method = String(route.method || "").toUpperCase();
+    if (method === "GET" && (path === "/api/readonly" || path.startsWith("/api/readonly/"))) return "records.read";
+    if (method === "GET" && path === "/api/salary-advance-requests") return "salary_advances";
     if (method === "POST" && path === "/api/employees/upsert") return "employees.write";
     if (method === "GET" && path.includes("/employees")) return "employees";
     if (method === "GET" && (path.includes("/attendance") || path.includes("/records"))) return "attendance";
@@ -7705,9 +7707,7 @@ function renderExternalApiSettingsPanel(datasets = {}) {
     const enabled = Boolean(settings.externalApiEnabled ?? health.externalApiEnabled);
     const authMode = settings.externalApiAuthMode || health.externalApiAuthMode || (enabled ? "api_key" : "disabled");
     const permissions = getExternalApiPermissionDefinitions(datasets);
-    const defaultPermissionCodes = permissions
-        .map((permission) => permission.code)
-        .filter((code) => code !== "employees.write");
+    const defaultPermissionCodes = [];
     const keys = Array.isArray(settings.externalApiKeys) ? settings.externalApiKeys : [];
     const keyCount = Number(settings.externalApiKeyCount ?? health.externalApiKeyCount ?? keys.length) || keys.length;
     const enabledKeyCount = Number(settings.externalApiEnabledKeyCount ?? health.externalApiEnabledKeyCount ?? keys.filter((key) => key.enabled).length) || 0;
@@ -7781,6 +7781,7 @@ function renderExternalApiSettingsPanel(datasets = {}) {
                     </div>
                     <div class="field">
                         <span>可呼叫範圍</span>
+                        <p class="helper-text">新金鑰預設不授權。要查看全公司營運資料，請選「營運紀錄唯讀」。原有考勤報表、請假、加班與借支介面要另勾各自的查詢權限。若儲存時出現衝突，請取消完整員工名冊、寫入及外部打卡。金鑰如已外洩，請立即停用並換發。</p>
                         ${renderExternalApiPermissionCheckboxes(permissions, defaultPermissionCodes)}
                     </div>
                     <label class="field">
@@ -7812,12 +7813,8 @@ function resetExternalApiKeyForm() {
     if (!form) return;
     form.reset();
     if (form.elements.keyId) form.elements.keyId.value = "";
-    const permissions = getExternalApiPermissionDefinitions(getDatasets());
-    const defaultCodes = new Set(permissions
-        .map((permission) => permission.code)
-        .filter((code) => code !== "employees.write"));
     form.querySelectorAll('input[name="permissions"]').forEach((checkbox) => {
-        checkbox.checked = defaultCodes.has(checkbox.value);
+        checkbox.checked = false;
     });
     const title = document.getElementById("external-api-key-form-title");
     if (title) title.textContent = "新增外部 API Key";

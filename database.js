@@ -2546,6 +2546,7 @@ const withAnnualLeave = (callback) => (...args) => db.transaction(() => {
 })();
 
 module.exports = {
+  queryBusinessRecords: query => require('./external-readonly').queryPage(db, query),
   getSupervisors: () => supervisors,
   getEmployeeBrowserSettings: () => employeeBrowserSettings,
   getBrowserPunchPermissions: () => browserPunchPermissions,

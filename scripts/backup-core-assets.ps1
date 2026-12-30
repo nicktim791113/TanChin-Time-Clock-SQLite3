@@ -114,6 +114,7 @@ $projectFiles = @(
     "database-backup.js",
     "database-backup-routes.js",
     "database.js",
+    "external-readonly.js",
     "icon.ico",
     "icon.png",
     "index.html",

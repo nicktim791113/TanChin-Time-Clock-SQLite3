@@ -5,6 +5,7 @@ const fs = require('fs');
 const crypto = require('crypto');
 const { app, dialog } = require('electron');
 const dbModule = require('./database');
+const businessReader = require('./external-readonly');
 const databaseBackup = require('./database-backup');
 const { normalizeLeaveDateSelection, getLeaveDateSegments } = require('./leave-date-selection');
 const { calculateOvertimePeriod, resolveOvertimeBreakSource } = require('./overtime-duration');
@@ -252,9 +253,15 @@ const SOURCE_LABELS = {
 };
 const EXTERNAL_API_PERMISSION_DEFINITIONS = [
   {
+    code: businessReader.SCOPE,
+    label: '營運紀錄唯讀',
+    description: '全公司名冊摘要、考勤、特休、審核、團膳、借支、通知及稽核等紀錄。不提供登入憑證。不得與完整員工名冊、寫入或打卡併用。',
+    examples: ['GET /api/readonly', 'GET /api/readonly/records?dataset=employees']
+  },
+  {
     code: 'employees',
     label: '員工名冊',
-    description: '查詢完整員工名冊與單一員工所有基本資料欄位',
+    description: '完整資料含卡號、密碼欄、身分證及銀行帳號。僅供確實需要的既有串接。',
     examples: ['GET /api/employees', 'GET /api/employees/:id']
   },
   {
@@ -357,6 +364,7 @@ const THEME_STYLE_DEFAULTS = {
 };
 
 const API_ROUTE_CATALOG = [
+  ...businessReader.routes,
   { category: '外部 API', method: 'GET', path: '/api/employees', auth: 'API Key', description: '查詢完整員工名冊欄位' },
   { category: '外部 API', method: 'GET', path: '/api/employees/:id', auth: 'API Key', description: '查詢單一員工所有基本資料欄位' },
   { category: '外部 API', method: 'POST', path: '/api/employees/upsert', auth: 'API Key', description: 'ERP 人員資料同步：以工號為鍵單筆或批次新增/更新員工（僅既有欄位；卡號/密碼有提供即覆寫、未提供不變更）' },
@@ -4092,14 +4100,16 @@ function extractExternalApiKey(request) {
 }
 
 function getExternalApiPermissionForRequest(request) {
-  const pathText = String(request.path || request.originalUrl || '').split('?')[0];
-  const method = String(request.method || '').toUpperCase();
+  const pathText = request.route?.path;
+  if (typeof pathText !== 'string') return '';
+  const method = request.method === 'HEAD' ? 'GET' : request.method;
+  if (method === 'GET' && businessReader.routes.some(route => route.path === pathText)) return businessReader.SCOPE;
   if (method === 'POST' && pathText === '/api/employees/upsert') return 'employees.write';
-  if (method === 'GET' && (pathText === '/api/employees' || pathText.startsWith('/api/employees/'))) return 'employees';
+  if (method === 'GET' && (pathText === '/api/employees' || pathText === '/api/employees/:id')) return 'employees';
   if (method === 'GET' && (
     pathText === '/api/records' ||
     pathText === '/api/records/range' ||
-    pathText.startsWith('/api/records/employee/') ||
+    pathText === '/api/records/employee/:id' ||
     pathText === '/api/attendance/report'
   )) return 'attendance';
   if (method === 'GET' && (
@@ -4117,6 +4127,7 @@ function getExternalApiPermissionForRequest(request) {
 }
 
 function requireExternalApiAccess(request, response, next) {
+  response.setHeader('Cache-Control', 'no-store');
   const settings = getExternalApiAccessSettings();
   if (!settings.enabled) {
     response.status(403).json({ success: false, error: withSupportCode('P091', '外部 API 功能目前已停用。') });
@@ -4144,7 +4155,7 @@ function requireExternalApiAccess(request, response, next) {
 
   const requiredPermission = getExternalApiPermissionForRequest(request);
   const permissions = normalizeExternalApiPermissions(apiKeyRecord.permissions);
-  if (requiredPermission && !permissions.includes(requiredPermission)) {
+  if (!requiredPermission || businessReader.incompatible(permissions) || !permissions.includes(requiredPermission)) {
     const permissionLabel = EXTERNAL_API_PERMISSION_DEFINITIONS.find((item) => item.code === requiredPermission)?.label || requiredPermission;
     response.status(403).json({ success: false, error: withSupportCode('P095', `這組 API Key 未開放「${permissionLabel}」權限。`) });
     return;
@@ -5032,6 +5043,7 @@ async function executeAutomationTask(task) {
 }
 
 function attachExternalApiRoutes(server) {
+  businessReader.attach(server, dbModule, requireExternalApiAccess);
   server.get('/api/employees', requireExternalApiAccess, (request, response) => {
     response.json({
       success: true,
@@ -7769,6 +7781,9 @@ function attachBrowserRoutes(server) {
       const name = String(request.body?.name || existing?.name || '').trim();
       const submittedApiKey = String(request.body?.apiKey || request.body?.externalApiKey || '').trim();
       const permissions = normalizeExternalApiPermissions(request.body?.permissions);
+      if (businessReader.incompatible(permissions)) {
+        throw createHttpError('營運紀錄唯讀不可同時開放完整員工名冊、人員資料同步寫入或外部打卡。', 400);
+      }
       const enabled = request.body?.enabled === false || request.body?.enabled === 0 || request.body?.enabled === '0' || request.body?.enabled === 'false' ? false : true;
       const notes = String(request.body?.notes || '').trim();
       if (!name) throw createHttpError('請輸入 API Key 名稱。', 400);
