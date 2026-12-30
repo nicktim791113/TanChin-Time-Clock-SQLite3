@@ -471,3 +471,104 @@ test('UI rounds summary to two places, names sources and blocks stale print/expo
     assert.equal(vm.runInContext('alrState.dirty', ctx), true);
     assert.match(vm.runInContext('alReportView()', ctx), /data-alr-action="print" disabled/);
 });
+
+test('source sheet reads ledger amounts, signed deltas, zero and snapshots without fabricating unposted entries', () => {
+    const XLSX = require('xlsx');
+    const events = [
+        ['grant', 'amount', '128'],
+        ['grant', 'amount', '24'],
+        ['grant', 'amount', '56'],
+        ['grant', 'amount', '98/3'],
+        ['carry_in', 'amount', '4'],
+        ['carry_out', 'amount', '4'],
+        ['wage_pending', 'amount', '80'],
+        ['correction', 'amount', '-1/2'],
+        ['rounding_delta', 'amount', '1/5'],
+        ['usage_delta', 'delta', '-4'],
+        ['reservation_delta', 'delta', '0'],
+        ['allocation_snapshot', null, null],
+    ];
+    const ledger = events.map(([action, key, value], index) => ({
+        id: 'event-' + index,
+        employeeId: '0001',
+        action,
+        createdAt: 1,
+        allocationId: 'alloc-' + index,
+        ...(key ? { [key]: q(value) } : {}),
+        reason: 'DO_NOT_EXPORT',
+    }));
+    const result = report(fixture({ ledger }), { year: 2025 });
+    const ws = XLSX.read(workbook(result), { type: 'buffer' }).Sheets['逐人來源明細'];
+    const rows = XLSX.utils.sheet_to_json(ws, { header: 1, defval: null });
+    for (const [i, [action, , raw]] of events.entries()) {
+        const ri = rows.findIndex((r) => r[4] === 'event-' + i);
+        assert.ok(ri > 0);
+        const cell = ws['I' + (ri + 1)];
+        if (raw == null) assert.equal(rows[ri][8], null);
+        else {
+            const v = q(raw);
+            assert.equal(cell.t, 'n', action);
+            assert.equal(cell.v, Number(v.numerator) / Number(v.denominator));
+            assert.equal(cell.c[0].t, v.numerator + '/' + v.denominator);
+        }
+        assert.equal(rows[ri][14], 'alloc-' + i);
+    }
+    assert.doesNotMatch(JSON.stringify(rows), /DO_NOT_EXPORT/);
+});
+test('source sheet separates expired, current, future and archived balances for the same employee', () => {
+    const XLSX = require('xlsx');
+    const lot = (id, start, end, hours) => ({
+        id,
+        accountId: 'a',
+        employeeId: '0001',
+        kind: 'grant',
+        periodStart: start,
+        periodEndExclusive: end,
+        hours: q(hours),
+        dayHours: q('8'),
+        availableHours: q(hours),
+        sourceLotId: id + '-lot',
+    });
+    const db = fixture({
+        today: '2027-06-01',
+        accounts: [{ id: 'a', employeeId: '0001', leaveTypeId: 'annual', cutoverDate: '2026-06-01', dayHours: '8' }],
+        allocations: [
+            { ...lot('half', '2026-12-01', '2027-06-01', '24'), usedHours: q('4'), availableHours: q('20') },
+            lot('year', '2027-06-01', '2028-06-01', '56'),
+            lot('later', '2027-12-01', '2028-01-01', '12'),
+        ],
+        employmentHistory: [
+            {
+                id: 'past',
+                employeeId: '0001',
+                accounts: [
+                    {
+                        allocations: [lot('archived', '2026-01-01', '2027-01-01', '0')],
+                    },
+                ],
+            },
+        ],
+        balances: [{ employee_id: '0001', usableHours: 56, exact: { usableHours: q('56'), usableDays: q('7') } }],
+    });
+    const b = XLSX.read(workbook(report(db, { year: 2027, asOf: '2027-01-01' })), { type: 'buffer' });
+    const ws = b.Sheets['逐人來源明細'];
+    const rows = XLSX.utils.sheet_to_json(ws, { header: 1, defval: null });
+    const allocations = rows.filter((r) => r[3] === '入帳批次');
+    assert.equal(rows[0][13], '批次有效可用小時');
+    assert.equal(rows[0][15], '批次帳面餘額小時');
+    assert.equal(rows[0][16], '到期待結小時');
+    assert.deepEqual(
+        allocations.map((r) => [r[4], r[13], r[15], r[16]]),
+        [
+            ['half', 0, 20, 20],
+            ['year', 56, 56, 0],
+            ['later', 0, 12, 0],
+            ['archived', 0, 0, 0],
+        ]
+    );
+    assert.equal(
+        allocations.reduce((sum, row) => sum + row[13], 0),
+        b.Sheets['年度總表'].J5.v
+    );
+    assert.equal(ws['!autofilter'].ref, 'A1:Q' + rows.length);
+});

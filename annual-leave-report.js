@@ -508,6 +508,18 @@ function workbook(data) {
         })[v] ||
         v ||
         '';
+    // Excel stores the numeric value; comments retain the exact fraction.
+    // A snapshot has no movement amount and must stay blank, never a missing grant.
+    const hoursCell = (value) => {
+        if (value == null) return null;
+        const v = q(value);
+        return {
+            t: 'n',
+            v: Number(v.numerator) / Number(v.denominator),
+            z: '#,##0.00',
+            c: [{ a: '精確原值', t: v.numerator + '/' + v.denominator }],
+        };
+    };
     const details = [
         [
             '工號',
@@ -523,11 +535,16 @@ function workbook(data) {
             '結算小時',
             '已核准扣抵小時',
             '待審小時',
-            '可用小時',
+            '批次有效可用小時',
             '原扣抵來源',
+            '批次帳面餘額小時',
+            '到期待結小時',
         ],
     ];
-    const addAllocation = (r, a, segment) =>
+    const addAllocation = (r, a, segment, archived = false) => {
+        const expired = !archived && a.periodEndExclusive <= a.balanceDate;
+        const unavailable = archived || expired || a.periodStart > a.balanceDate;
+        const pending = expired && a.availableHours != null && c.compare(a.availableHours, '0') > 0;
         details.push([
             r.employeeId,
             r.name,
@@ -537,14 +554,17 @@ function workbook(data) {
             a.periodStart,
             a.periodEndExclusive,
             kindName(a.kind) + (a.usability ? '／' + a.usability : ''),
-            text(a.hours),
-            text(a.adjustedHours),
-            text(a.closedHours),
-            text(a.usedHours),
-            text(a.heldHours),
-            text(a.availableHours),
+            hoursCell(a.hours),
+            hoursCell(a.adjustedHours),
+            hoursCell(a.closedHours),
+            hoursCell(a.usedHours),
+            hoursCell(a.heldHours),
+            hoursCell(unavailable ? '0' : a.availableHours),
             a.sourceLotId || '',
+            hoursCell(a.availableHours),
+            hoursCell(pending ? a.availableHours : '0'),
         ]);
+    };
     for (const r of data.rows) {
         const segment = (r.hireDate || '未填到職日') + ' 起（本次）';
         for (const a of r.details.allocations) addAllocation(r, a, segment);
@@ -559,7 +579,7 @@ function workbook(data) {
                     d.date,
                     '',
                     statusName(req.status),
-                    text(d.hours),
+                    hoursCell(d.hours),
                     '',
                     '',
                     '',
@@ -577,7 +597,7 @@ function workbook(data) {
                 l.acquisitionDate,
                 l.periodEndExclusive,
                 statusName(l.status) + '／' + l.postingStatus,
-                text(l.statutoryHours),
+                hoursCell(l.statutoryHours),
             ]);
         for (const h of r.details.history || []) {
             const oldSegment = (h.hireDate || '') + ' ～ ' + (h.leaveDate || '') + '（封存）';
@@ -592,7 +612,7 @@ function workbook(data) {
                 '再到職：' + (h.rehireDate || ''),
             ]);
             for (const account of h.accounts || []) {
-                for (const a of account.allocations || []) addAllocation(r, a, oldSegment);
+                for (const a of account.allocations || []) addAllocation(r, a, oldSegment, true);
                 for (const req of account.requestRows || [])
                     for (const d of req.rows || [])
                         details.push([
@@ -604,7 +624,7 @@ function workbook(data) {
                             d.date,
                             '',
                             statusName(d.status),
-                            text(d.amount),
+                            hoursCell(d.amount),
                             '',
                             '',
                             '',
@@ -646,9 +666,13 @@ function workbook(data) {
                     reservation_delta: '待審預占異動',
                     allocation_snapshot: '扣抵來源對照',
                     grant: '給假入帳',
+                    carry_in: '遞延轉入',
+                    carry_out: '遞延轉出',
+                    wage_pending: '待未休工資處理',
+                    rounding_delta: '進位差額',
                     correction: '額度調整',
                 }[l.action] || l.action,
-                text(l.delta),
+                hoursCell(l.delta ?? l.amount),
                 '',
                 '',
                 '',
@@ -678,7 +702,7 @@ function workbook(data) {
     // Explicit export columns only: never dump snapshots, evidence, reasons or JSON.
     const detailSheet = XLSX.utils.aoa_to_sheet(safeRows(details));
     detailSheet['!cols'] = details[0].map((_, i) => ({ wch: i === 2 ? 34 : i === 4 || i === 14 ? 38 : 22 }));
-    detailSheet['!autofilter'] = { ref: 'A1:O' + details.length };
+    detailSheet['!autofilter'] = { ref: 'A1:Q' + details.length };
     XLSX.utils.book_append_sheet(book, detailSheet, '逐人來源明細');
     return XLSX.write(book, { bookType: 'xlsx', type: 'buffer' });
 }

@@ -43,6 +43,10 @@ const alrStatus = (v) =>
         usage_delta: '核准扣抵異動',
         reservation_delta: '待審預占異動',
         allocation_snapshot: '扣抵來源對照',
+        carry_in: '遞延轉入',
+        carry_out: '遞延轉出',
+        wage_pending: '待未休工資處理',
+        correction: '額度調整',
     })[v] ||
     v ||
     '';
@@ -263,13 +267,13 @@ function alrDetail(index) {
                 )
         )
         .join('')}<h5>帳本異動</h5>${table(
-        ['紀錄編號', '時間', '動作', '請假單號', '差額小時'],
+        ['紀錄編號', '時間', '動作', '請假單號', '異動小時'],
         r.details.ledger.map((l) => [
             l.id,
             alTime(l.createdAt),
             alrStatus(l.action),
             l.requestId || '',
-            alrValue(l.delta),
+            alrValue(l.delta ?? l.amount),
         ])
     )}</section>`;
 }
