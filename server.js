@@ -8217,7 +8217,7 @@ function createServerApp() {
     validateBoundDevice: validateBoundEmployeeDevice,
     db: dbModule, requireSession: requireBrowserSession, hasPermission: hasAdminPermission,
     auditEntry: buildBrowserAuditLogEntry,
-    notify: (request) => { notifyDesktop('leaveEntitlements', getBrowserSyncMeta(request)); notifyDesktop('auditLogs', getBrowserSyncMeta(request)); }
+    notify: (request, rosterChanged) => { if(rosterChanged) notifyDesktop('employees', getBrowserSyncMeta(request)); notifyDesktop('leaveEntitlements', getBrowserSyncMeta(request)); notifyDesktop('auditLogs', getBrowserSyncMeta(request)); }
   });
   attachDashboardMetricRoutes(server, {
     db: dbModule, requireSession: requireBrowserSession, requireAdmin: requireBrowserRole('admin'), can: hasAdminPermission, auditEntry: buildBrowserAuditLogEntry,

@@ -1,0 +1,236 @@
+.alr {
+    color: #213547;
+}
+.alr header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+}
+.alr h3 {
+    margin: 0;
+    font-size: 21px;
+}
+.alr header p,
+.alr-foot {
+    color: #64748b;
+    font-size: 13px;
+}
+.alr-actions {
+    display: flex;
+    gap: 8px;
+}
+.alr button {
+    border: 1px solid #cbd5e1;
+    border-radius: 7px;
+    padding: 9px 14px;
+    background: #fff;
+    color: #164e63;
+    cursor: pointer;
+}
+.alr button:disabled {
+    opacity: 0.45;
+    cursor: wait;
+}
+.alr-filters {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px;
+    align-items: end;
+    padding: 18px 0;
+}
+.alr-filters label {
+    display: grid;
+    gap: 6px;
+    font-size: 12px;
+    color: #475569;
+}
+.alr-filters input,
+.alr-filters select {
+    padding: 9px;
+    border: 1px solid #cbd5e1;
+    border-radius: 6px;
+    max-width: 170px;
+    background: #fff;
+}
+.alr-filters button {
+    background: #155e75;
+    color: white;
+}
+.alr-notes {
+    background: #f0f6f8;
+    border-left: 3px solid #0891b2;
+    padding: 8px 14px;
+    margin-bottom: 16px;
+    font-size: 12px;
+    line-height: 1.6;
+}
+.alr-notes p {
+    margin: 4px 0;
+}
+.alr-scroll {
+    overflow: auto;
+    border: 1px solid #dbe4e8;
+    border-radius: 7px;
+}
+.alr table {
+    border-collapse: collapse;
+    width: 100%;
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+}
+.alr th {
+    background: #f1f5f9;
+    color: #475569;
+    text-align: right;
+    white-space: nowrap;
+    padding: 12px 10px;
+    border-bottom: 1px solid #cbd5e1;
+}
+.alr th:first-child,
+.alr th:nth-child(2) {
+    text-align: left;
+}
+.alr td {
+    padding: 11px 10px;
+    text-align: right;
+    border-bottom: 1px solid #e2e8f0;
+    max-width: 250px;
+    overflow-wrap: anywhere;
+}
+.alr td:first-child,
+.alr td:nth-child(2) {
+    text-align: left;
+}
+.alr td small {
+    display: block;
+    color: #64748b;
+    font-size: 11px;
+    margin-top: 4px;
+}
+.alr tbody tr:nth-child(even) {
+    background: #fafcfd;
+}
+.alr .alr-person {
+    border: 0;
+    background: none;
+    padding: 0;
+    text-align: left;
+}
+.alr-person strong {
+    display: block;
+}
+.alr .alr-warning {
+    min-width: 180px;
+    text-align: left;
+    color: #92400e;
+    font-size: 11px;
+}
+.alr-error {
+    padding: 12px;
+    color: #b91c1c;
+    background: #fef2f2;
+}
+.alr-empty {
+    padding: 40px;
+    text-align: center;
+    color: #64748b;
+}
+.alr-detail {
+    margin-top: 24px;
+    border-top: 2px solid #155e75;
+    padding-top: 12px;
+}
+.alr-detail h5 {
+    margin: 20px 0 8px;
+}
+.alr-foot {
+    margin: 14px 0;
+}
+@media screen {
+    .alr-summary th:first-child,
+    .alr-summary td:first-child {
+        position: sticky;
+        left: 0;
+        z-index: 1;
+        background: #fff;
+        min-width: 92px;
+        box-shadow: 1px 0 0 #dbe4e8;
+    }
+    .alr-summary th:first-child {
+        background: #f1f5f9;
+    }
+    .alr-summary th:nth-child(3),
+    .alr-summary td:nth-child(3) {
+        color: #075568;
+        background: #edf8f8;
+        font-weight: 700;
+        font-size: 14px;
+    }
+}
+@media print {
+    body:has(#al-report) *:not(:has(#al-report)):not(#al-report):not(#al-report *) {
+        display: none !important;
+    }
+    #al-report,
+    #al-report * {
+        visibility: visible;
+    }
+    #al-report {
+        page: annual-report;
+        position: static;
+        width: 100%;
+        font-size: 9px;
+    }
+    .alr-filters,
+    .alr-actions,
+    #al-report .workbench-help-btn {
+        display: none !important;
+    }
+    .alr-scroll {
+        overflow: visible;
+        border: none;
+    }
+    .alr th {
+        white-space: normal;
+    }
+    .alr table {
+        font-size: 8px;
+    }
+    .alr th,
+    .alr td {
+        padding: 5px 3px;
+    }
+    .alr thead {
+        display: table-header-group;
+    }
+    .alr tr {
+        break-inside: avoid;
+    }
+    @page annual-report {
+        size: A3 landscape;
+        margin: 10mm;
+    }
+}
+@media (max-width: 700px) {
+    .alr header {
+        align-items: start;
+        flex-direction: column;
+    }
+    .alr-filters label {
+        flex: 1;
+        min-width: 130px;
+    }
+    .alr-filters input,
+    .alr-filters select {
+        max-width: 100%;
+        width: 100%;
+    }
+}
+
+@media print {
+    #al-report[data-alr-dirty='true'] .alr-scroll,
+    #al-report[data-alr-dirty='true'] #alr-detail {
+        display: none !important;
+    }
+}

@@ -21,6 +21,7 @@ function alExact(value) {
     if (value.numerator != null && value.denominator != null) return `${value.numerator}/${value.denominator}`;
     return String(value.value ?? '—');
 }
+function alSummaryNumber(value) { return value?.numerator != null && typeof alrValue === 'function' ? alrValue(value) : alExact(value); }
 function alFraction(value) { return value && typeof value === 'object' && value.numerator != null ? `${value.numerator} / ${value.denominator}` : alExact(value); }
 function alFacts(entries) { return `<dl class="al-facts">${entries.map(([title, value]) => `<div><dt>${alEsc(title)}</dt><dd>${alEsc(alExact(value))}</dd></div>`).join('')}</dl>`; }
 function alWarnings(warnings = []) { return warnings.length ? `<div class="al-warning">${warnings.map((w) => alEsc(typeof w === 'string' ? w : w.message || w.code)).join('<br>')}</div>` : ''; }
@@ -29,12 +30,17 @@ function alPerson(id) { const person = alEmployees().find((p) => (p.employeeId |
 function alEmployeeOptions() { return [['', '請選擇員工'], ...alEmployees().map((e) => [e.employeeId || e.id, `${e.employeeId || e.id} ${e.name || ''}`])]; }
 function alServiceDraft(employeeId) {
     const service = (alState.data?.services || []).find((s) => s.employeeId === employeeId) || {}, employee = alEmployees().find((p) => (p.id || p.employeeId) === employeeId) || {};
-    return { ...service, serviceEffectiveFrom: '', employeeId, serviceDate: service.serviceDate || employee.hire_date || '', excludedPeriodsText: (service.excludedPeriods || []).map((p) => `${p.start},${p.end},${p.reason}`).join('\n'), reason: '' };
+    const config = alState.data?.automation?.config;
+    const defaults = config && !service.cutoverDate ? {
+        cutoverDate: employee.hire_date > config.start ? employee.hire_date : config.start,
+        dayHours: config.dayHours
+    } : {};
+    return { ...defaults, ...service, serviceEffectiveFrom: '', employeeId, serviceDate: service.serviceDate || employee.hire_date || '', excludedPeriodsText: (service.excludedPeriods || []).map((p) => `${p.start},${p.end},${p.reason}`).join('\n'), reason: '' };
 }
 function alPolicyOptions() { return [['', '請選擇制度版本'], ...(alState.data?.policies || []).map((p) => [p.id, `${p.name || p.label || p.id} · ${p.effectiveFrom || p.effective_from || ''}`])]; }
 const alHalfYearModeLabel = (policy = {}) => policy.halfYearMode === 'full_at_acquisition_year_end' ? '滿半年整筆給、年底結清' : '依期間比例配置';
 function alHalfYearPolicyNote(policy = {}) {
-    return policy.halfYearMode === 'full_at_acquisition_year_end' ? '<div class="al-policy-note"><strong>滿半年完整 3 天，當年 12/31 到期</strong><p>達資格並核准入帳後，半年假整筆可用，不拆到明年。年底未休部分列待未休工資處理，不遞延、不代表已付款。次年 1/1 不重發半年假；滿一年才取得另一筆 7 天，依曆年比例配置。</p><p>以上為全時工作日數；部分工時依已核對的工時型態及權利比例計算。儲存制度、到達資格日或換年度均不會背景自動入帳。</p><p>接管餘額若混合半年與滿一年來源，須先拆清；本版不支援混合來源直接接管，不可整筆標成純半年或一般餘額入帳。</p></div>' : '';
+    return policy.halfYearMode === 'full_at_acquisition_year_end' ? '<div class="al-policy-note"><strong>滿半年完整 3 天，當年 12/31 到期</strong><p>達資格並核准入帳後，半年假整筆可用，不拆到明年。年底未休部分列待未休工資處理，不遞延、不代表已付款。次年 1/1 不重發半年假；滿一年才取得另一筆 7 天，依曆年比例配置。</p><p>以上為全時工作日數；部分工時依已核對的工時型態及權利比例計算。未啟用自動給假時，儲存制度、到達資格日或換年度不會背景自動入帳。</p><p>接管餘額若混合半年與滿一年來源，須先拆清；本版不支援混合來源直接接管，不可整筆標成純半年或一般餘額入帳。</p></div>' : '';
 }
 function alFilters() {
     const departments = [...new Set(alEmployees().map((e) => e.department).filter(Boolean))];
@@ -53,21 +59,17 @@ function alPolicyList() {
     const policies = alState.data?.policies || [];
     return policies.length ? `<div class="al-table-wrap"><table class="al-table"><thead><tr><th>制度／版本</th><th>生效日</th><th>期間</th><th>半年假</th><th>折算／精度</th><th>操作</th></tr></thead><tbody>${policies.map((p) => `<tr><td>${alEsc(p.name || p.label || p.id)}<small>${alEsc(p.id)}</small></td><td>${alEsc(p.effectiveFrom || p.effective_from)}</td><td>${p.period === 'anniversary' ? '週年制' : '曆年制 1/1～12/31'}</td><td class="al-wrap">${alEsc(alHalfYearModeLabel(p))}${p.halfYearMode === 'full_at_acquisition_year_end' ? '<small>不遞延；次年不重發</small>' : ''}</td><td>${p.prorationBasis === 'actual_day' ? '實際日數' : '曆月比例'}<small>${p.rounding === 'ceil_1_decimal' ? '進位 1 位' : '精確原值'}</small></td><td>${alCan('policyManage') && p.canRevise ? alButton('revise-policy', '修訂未入帳制度', `data-policy-id="${alEsc(p.id)}"`) : '—'}</td></tr>`).join('')}</tbody></table></div>` : alEmpty('尚未建立特休制度。請由具制度設定權限的人員確認後新增。');
 }
-function alRenderService() {
-    const d = alState.drafts.service || {}, service = (alState.data?.services || []).find((row) => row.employeeId === d.employeeId), frozen = Boolean(service?.frozen || service?.locked || service?.hasGrants || (alState.data?.accounts || []).some((a) => a.employeeId === d.employeeId));
-    const employee = alEmployees().find((p) => (p.id || p.employeeId) === d.employeeId);
-    const roster = employee ? alFacts([['名冊到職日', employee.hire_date || '尚未填寫'], ['名冊離職日', employee.leave_date || '未設定'], ['上次核對到職日', service?.hireDate || '尚未核對'], ['上次核對離職日', service ? service.leaveDate || '未設定' : '尚未核對']]) : '';
-    return `<section class="al-card"><h4>到職年資與期初接管</h4><p>先核對年資、工時及接管日前的未休餘額；接管日前已取得的權利不會再次自動發給。首版生效日須與接管起日相同。後續年資與工時修訂另建生效版本，既有入帳來源保留原快照。</p>${roster}${!alCan('policyManage') ? alEmpty('目前權限僅供檢視；核對資料須由制度管理者維護。') : `<form data-al-form="service"><div class="al-form-grid">${alSelect('核對員工', 'employeeId', d.employeeId, alEmployeeOptions(), 'required data-al-service-person')}${alField('本次核對版本生效日', 'serviceEffectiveFrom', d.serviceEffectiveFrom, 'date', 'required')}${alField('認列年資起算日', 'serviceDate', d.serviceDate, 'date', 'required')}${alField(d.employmentType === 'part_time_proportional' ? '比例換算基準工時（通常 8）' : '正常每日工時', 'dayHours', d.dayHours || '8', 'text', 'required inputmode="decimal"')}${alSelect('工作型態', 'employmentType', d.employmentType || 'full_time', [['full_time', '全時工作'], ['part_time_same_days', '部分工時：相同工作日數'], ['part_time_proportional', '部分工時：比例計算']])}${alField('權利比例（原值或分數）', 'entitlementFactor', d.entitlementFactor || '1', 'text', 'required placeholder="例如 1、0.5 或 1/2"')}${alField('比例計算依據', 'factorBasis', d.factorBasis, 'text', 'maxlength="500"')}${alText('不計年資期間：起日,復職日,原因（每段一列）', 'excludedPeriodsText', d.excludedPeriodsText, 'placeholder="2026-01-01,2026-02-01,留職停薪"')}${alField('權利接管起日', 'cutoverDate', d.cutoverDate, 'date', 'required'+(frozen ? ' readonly' : ''))}${alField('期初未休餘額（精確小時）', 'openingHours', d.openingHours ?? '0', 'text', 'required placeholder="例如 16 或 1/3"'+(frozen ? ' readonly' : ''))}${alField('期初餘額使用迄日', 'openingExpires', d.openingExpires, 'date', 'required'+(frozen ? ' readonly' : ''))}${alText('期初對帳來源與核對依據', 'openingSource', d.openingSource, 'required maxlength="500"'+(frozen ? ' readonly' : ''))}${alText('儲存原因', 'reason', d.reason, 'required maxlength="500"')}</div><p class="al-note">不計年資期間採起日含、復職日不含。相同工作日數的部分工時不得再減少特休日數；比例型須填比例與計算依據，工時填比例換算基準（通常 8），勿再用已減少工時重複折減。</p><label class="al-check"><input type="checkbox" name="openingHalfYearOnly" ${d.openingHalfYearOnly ? 'checked' : ''} ${frozen ? 'disabled' : ''}>期初餘額全部來自「滿半年整筆給、年底結清」這一批</label><p class="al-note">只有已核實的半年假剩餘額度才勾選；不可混入滿一年後或其他來源。須在接管當年取得半年資格、接管日前已取得，且使用迄日為當年 12/31；年底不遞延。一般期初餘額請勿勾選。採半年整筆給模式時，若餘額混合半年與滿一年來源，須先拆清；本版不支援混合來源直接接管，不可整筆標成純半年，也不可改用一般餘額入帳。</p>${alCheck('verified', '確認已核對受僱年資、留停與正常工時', d.verified)}<label class="al-check"><input type="checkbox" name="edgeDateConfirmed" ${d.edgeDateConfirmed ? 'checked' : ''}>已人工核對月底／2 月 29 日等特殊到職日的資格日規則（適用者勾選）</label>${alCheck('takeoverConfirmed', '確認期初餘額已對帳，接管日前既有權利不重複發給', d.takeoverConfirmed)}${alCheck('confirm', '確認保存核對資料與接管基準')}${frozen ? alWarnings(['此員工已有給假入帳。接管基準固定；新版本生效日須晚於舊版，不能移動已入帳資格日。同年度工時混用需先人工對帳。']) : ''}<div class="al-actions"><button class="primary-btn" type="submit">儲存核對資料</button></div></form>`}${service?.reviewRequired ? alWarnings(['此員工有待核對異動，尚未套用新版本；後續給假已封鎖。', ...(service.reviewIssues || [])]) : ''}${alServiceHistory(service?.versions || [])}</section>`;
-}
 function alServiceHistory(versions) { return versions.length ? '<h4>年資核對版本歷程</h4><div class="al-table-wrap"><table class="al-table"><thead><tr><th>版本生效日</th><th>年資起算</th><th>每日工時</th><th>權利比例</th><th>核對原因</th></tr></thead><tbody>'+versions.map((v)=>'<tr><td>'+alEsc(v.effectiveFrom)+'</td><td>'+alEsc(v.serviceDate)+'</td><td>'+alEsc(alExact(v.dayHours))+'</td><td>'+alEsc(alFraction(v.entitlementFactor))+'</td><td class="al-wrap">'+alEsc(v.reason)+'</td></tr>').join('')+'</tbody></table></div>' : ''; }
 function alRenderGrant() {
     const d = alState.drafts.grant || {};
     return `<section class="al-card"><h4>年資特休試算</h4><p>先核對逐人計算與已認列額度。試算本身不會新增額度，核准後才入帳。</p><form data-al-form="grant-preview"><div class="al-form-grid">${alSelect('制度版本', 'policyId', d.policyId, alPolicyOptions(), 'required')}${alField('配置年度', 'year', d.year || alState.year, 'number', 'required min="2017" max="2100"')}${alField('資格判斷基準日', 'asOf', d.asOf || alState.asOf, 'date', 'required')}${alText('試算與給假原因', 'reason', d.reason, 'required maxlength="500"')}</div>${alEmployeePicker()}<div class="al-actions"><button class="primary-btn" type="submit">產生給假試算</button></div></form></section>${alRenderPreview('grant')}`;
 }
-function alAllocationOptions() { return [['', '請選擇權利批次'], ...(alState.data?.allocations || []).map((a) => [a.id, alPerson(a.employeeId) + ' · ' + a.year + ' · ' + alKind(a.kind) + ' · 可用 ' + alExact(a.availableHours) + ' 小時'])]; }
+function alUsableValue(row, unit = 'Hours') { return row.exact?.['usable'+unit] ?? row['usable'+unit] ?? row.exact?.['available'+unit] ?? row['available'+unit]; }
+function alExpiredValue(row) { return row.exact?.expiredHours ?? row.expiredHours; }
+function alAllocationOptions() { return [['', '請選擇權利批次'], ...(alState.data?.allocations || []).map((a) => [a.id, alPerson(a.employeeId) + ' · ' + a.year + ' · ' + alKind(a.kind) + ' · '+(a.expired ? '已到期待結／帳面餘額 ' : '帳面餘額 ') + alExact(a.availableHours) + ' 小時'])]; }
 function alRenderClose() {
     const d = alState.drafts.close || {}, closeYear = Number(d.year || alState.year), termination = d.closureType === 'termination', allocations = (alState.data?.allocations || []).filter((row) => termination ? row.employeeId === d.closeEmployeeId : row.year === closeYear);
-    return `<section class="al-card"><h4>年度結算與協商遞延</h4><p>逐批勾選未休權利並核對同意依據。未休工資僅列待薪資處理，不代表核薪或已付款。</p>${alWarnings(['結算前須完成年資版本核對；名冊到職／離職日異動或有待核對紀錄時，先回年資核對完成確認。', '未到期且未離職的權利不能結清；待審預占與異常須先結案，已遞延批次不得再次遞延。'])}<form data-al-form="close-preview"><div class="al-form-grid">${alField(termination ? '離職結算年度（依基準日）' : '結算來源年度', 'year', termination ? Number((d.asOf || alState.asOf).slice(0, 4)) : d.year || alState.year, 'number', 'required min="2017" max="2100"'+(termination ? ' readonly' : ''))}${alField('結算基準日', 'asOf', d.asOf || alState.asOf, 'date', 'required')}${alSelect('結算情境', 'closureType', d.closureType || 'year_end', [['year_end', '年度終結'], ['termination', '契約終止']])}${termination ? alSelect('離職員工（涵蓋全部已取得來源）', 'closeEmployeeId', d.closeEmployeeId, alEmployeeOptions(), 'required') : ''}${alText('結算原因', 'reason', d.reason, 'required maxlength="500"')}</div>${termination ? '<p class="al-note">離職結算列出此人的全部已取得來源，包括配置於後續年度的部分；不以今年畫面餘額作上限。</p>' : ''}${allocations.length ? allocations.map((row, i) => `<details class="al-details"><summary>${alEsc(alPerson(row.employeeId))} · ${alEsc(row.year)} 年 <small>${alEsc(alKind(row.kind))} · 可用 ${alEsc(alExact(row.exact ? row.exact.availableHours : row.availableHours))} 小時</small></summary><div data-al-close-row data-allocation-id="${alEsc(row.id)}" data-index="${i}"><label class="al-check"><input type="checkbox" name="include_${i}" ${d['include_'+i] ? 'checked' : ''}>納入本次結算</label>${alFacts([['權利期間', (row.periodStart || '') + ' ～ ' + (row.periodEndExclusive || '') + '（迄日不含）'], ['原始來源', row.sourceLotId || row.id], ['已休小時', row.usedHours], ['待審預占小時', row.heldHours]])}<div class="al-form-grid">${alSelect('未休處理方式', 'closeMode_'+i, d['closeMode_'+i] || 'wage', [['wage', '列待未休工資處理'], ...(row.canCarry ? [['carry', '協商遞延至次年度']] : [])])}${alField('同意日期（遞延必填）', 'agreementDate_'+i, d['agreementDate_'+i], 'date')}${alField('同意證據／文件編號（遞延必填）', 'evidence_'+i, d['evidence_'+i], 'text', 'maxlength="500"')}</div>${alWarnings(row.warnings || [])}</div></details>`).join('') : alEmpty('目前年度沒有可結算的權利批次。')}<div class="al-actions"><button class="primary-btn" type="submit" ${allocations.length ? '' : 'disabled'}>預覽年度結算</button></div></form></section>${alRenderPreview('close')}`;
+    return `<section class="al-card"><h4>年度結算與協商遞延</h4><p>逐批勾選未休權利並核對同意依據。未休工資僅列待薪資處理，不代表核薪或已付款。</p>${alWarnings(['結算前須完成年資版本核對；名冊到職／離職日異動或有待核對紀錄時，先回年資核對完成確認。', '未到期且未離職的權利不能結清；待審預占與異常須先結案，已遞延批次不得再次遞延。'])}<form data-al-form="close-preview"><div class="al-form-grid">${alField(termination ? '離職結算年度（依基準日）' : '結算來源年度', 'year', termination ? Number((d.asOf || alState.asOf).slice(0, 4)) : d.year || alState.year, 'number', 'required min="2017" max="2100"'+(termination ? ' readonly' : ''))}${alField('結算基準日', 'asOf', d.asOf || alState.asOf, 'date', 'required')}${alSelect('結算情境', 'closureType', d.closureType || 'year_end', [['year_end', '年度終結'], ['termination', '契約終止']])}${termination ? alSelect('離職員工（涵蓋全部已取得來源）', 'closeEmployeeId', d.closeEmployeeId, alEmployeeOptions(), 'required') : ''}${alText('結算原因', 'reason', d.reason, 'required maxlength="500"')}</div>${termination ? '<p class="al-note">離職結算列出此人的全部已取得來源，包括配置於後續年度的部分；不以今年畫面餘額作上限。</p>' : ''}${allocations.length ? allocations.map((row, i) => `<details class="al-details"><summary>${alEsc(alPerson(row.employeeId))} · ${alEsc(row.year)} 年 <small>${alEsc(alKind(row.kind))} · ${row.expired ? '已到期待結／' : ''}帳面餘額 ${alEsc(alExact(row.exact ? row.exact.availableHours : row.availableHours))} 小時</small></summary><div data-al-close-row data-allocation-id="${alEsc(row.id)}" data-index="${i}"><label class="al-check"><input type="checkbox" name="include_${i}" ${d['include_'+i] ? 'checked' : ''}>納入本次結算</label>${alFacts([['權利期間', (row.periodStart || '') + ' ～ ' + (row.periodEndExclusive || '') + '（迄日不含）'], ['原始來源', row.sourceLotId || row.id], ['已休小時', row.usedHours], ['待審預占小時', row.heldHours]])}<div class="al-form-grid">${alSelect('未休處理方式', 'closeMode_'+i, d['closeMode_'+i] || 'wage', [['wage', '列待未休工資處理'], ...(row.canCarry ? [['carry', '協商遞延至次年度']] : [])])}${alField('同意日期（遞延必填）', 'agreementDate_'+i, d['agreementDate_'+i], 'date')}${alField('同意證據／文件編號（遞延必填）', 'evidence_'+i, d['evidence_'+i], 'text', 'maxlength="500"')}</div>${alWarnings(row.warnings || [])}</div></details>`).join('') : alEmpty('目前年度沒有可結算的權利批次。')}<div class="al-actions"><button class="primary-btn" type="submit" ${allocations.length ? '' : 'disabled'}>預覽年度結算</button></div></form></section>${alRenderPreview('close')}`;
 }
 function alRenderCorrection() {
     const d = alState.drafts.correction || {};
@@ -92,16 +94,16 @@ function alRenderPreview(kind) {
 function alRenderOverview() {
     const data = alState.data, balances = data?.balances || [];
     const scopeNote = balances.some((row) => row.summaryScope === 'overlapping_source_lifetimes') ? '<p class="al-note">週年制：所選年交集來源的全期餘額（含跨年使用），不是當年請假發生量。</p>' : '';
-    return `<section class="al-card"><h4>特休權利帳</h4><p>精確權利與人工額度分開追溯；數值採後端計算結果，不以畫面小數重新計算。</p>${scopeNote}<div class="al-stats">${[['制度版本', data?.policies?.length || 0], ['可見人員', alEmployees().length], ['權利帳', data?.accounts?.length || 0], ['結算紀錄', data?.closures?.length || 0]].map(([label, value]) => `<div class="al-stat"><span>${label}</span><strong>${value}</strong></div>`).join('')}</div>${balances.length ? `<div class="al-table-wrap"><table class="al-table"><thead><tr><th>員工</th><th>年度</th><th>已給小時</th><th>轉入／調整／結算</th><th>已休</th><th>待審預占</th><th>可用</th><th>可用天數／工時</th><th>計算來源</th></tr></thead><tbody>${balances.map((row) => `<tr><td>${alEsc(alPerson(row.employeeId || row.employee_id))}</td><td>${alEsc(row.year || alState.year)}</td><td>${alEsc(alExact(row.exact ? row.exact.grantHours : row.grantHours))}</td><td>轉入 ${alEsc(alExact(row.exact?.carryHours ?? row.carryHours))}<small>調整 ${alEsc(alExact(row.exact?.adjustmentHours ?? row.adjustmentHours))}</small><small>已結算 ${alEsc(alExact(row.exact?.closedHours))}</small></td><td>${alEsc(alExact(row.exact ? row.exact.usedHours : row.usedHours))}</td><td>${alEsc(alExact(row.exact ? row.exact.heldHours : row.heldHours))}</td><td>${alEsc(alExact(row.exact ? row.exact.availableHours : row.availableHours))}</td><td>${alEsc(alExact(row.exact?.availableDays ?? row.availableDays))} 天<small>${row.mixedDayHours ? '依來源工時' : alEsc(alExact(row.dayHours))+' 小時／日'}</small></td><td>${alButton('employee-detail', '查看明細', `data-employee-id="${alEsc(row.employeeId || row.employee_id)}"`)}</td></tr>`).join('')}</tbody></table></div>` : alEmpty('本年度尚未建立特休權利帳。依序建立制度、核對年資，再試算並核准給假。')}${alPolicyList()}</section>`;
+    return `<section class="al-card"><h4>特休權利帳</h4><p>精確權利與人工額度分開追溯；數值採後端計算結果，不以畫面小數重新計算。可用已排除到期未結額度；到期帳面餘額另列待結算。</p>${scopeNote}<div class="al-stats">${[['制度版本', data?.policies?.length || 0], ['可見人員', alEmployees().length], ['權利帳', data?.accounts?.length || 0], ['結算紀錄', data?.closures?.length || 0]].map(([label, value]) => `<div class="al-stat"><span>${label}</span><strong>${value}</strong></div>`).join('')}</div>${balances.length ? `<div class="al-table-wrap"><table class="al-table"><thead><tr><th>員工</th><th>年度</th><th>已給小時</th><th>轉入／調整／結算</th><th>已休</th><th>待審預占</th><th>可用</th><th>到期未結</th><th>可用天數／工時</th><th>計算來源</th></tr></thead><tbody>${balances.map((row) => `<tr><td>${alEsc(alPerson(row.employeeId || row.employee_id))}</td><td>${alEsc(row.year || alState.year)}</td><td>${alEsc(alSummaryNumber(row.exact ? row.exact.grantHours : row.grantHours))}</td><td>轉入 ${alEsc(alSummaryNumber(row.exact?.carryHours ?? row.carryHours))}<small>調整 ${alEsc(alSummaryNumber(row.exact?.adjustmentHours ?? row.adjustmentHours))}</small><small>已結算 ${alEsc(alSummaryNumber(row.exact?.closedHours))}</small></td><td>${alEsc(alSummaryNumber(row.exact ? row.exact.usedHours : row.usedHours))}</td><td>${alEsc(alSummaryNumber(row.exact ? row.exact.heldHours : row.heldHours))}</td><td>${alEsc(alSummaryNumber(alUsableValue(row)))}${row.usableAsOf ? '<small>基準 '+alEsc(row.usableAsOf)+'</small>' : ''}</td><td>${alEsc(alSummaryNumber(alExpiredValue(row)))}</td><td>${alEsc(alSummaryNumber(alUsableValue(row, 'Days')))} 天<small>${row.mixedDayHours ? '依來源工時' : alEsc(alSummaryNumber(row.dayHours))+' 小時／日'}</small></td><td>${alButton('employee-detail', '查看明細', `data-employee-id="${alEsc(row.employeeId || row.employee_id)}"`)}</td></tr>`).join('')}</tbody></table></div>` : alEmpty('本年度尚未建立特休權利帳。可由具權限的管理者先到「自動給假」預覽全公司，或個別核對給假。')}${alPolicyList()}</section>`;
 }
 function renderAnnualLeaveWorkspace() {
-    const tabs = [['overview', '權利總覽', true], ['policy', '制度版本', true], ['service', '年資核對', alCan('policyManage')], ['grant', '給假試算', true], ['close', '年度結算', alCan('close')], ['correction', '精確調整', alCan('adjust')]].filter((t) => t[2]);
-    if (!tabs.some(([id]) => id === alState.tab)) alState.tab = 'overview';
-    return `<section id="annual-leave-workspace" class="al-workspace" aria-label="年資特休制度"><div class="al-header"><div><h3>年資特休制度</h3><p>制度版本 → 年資核對 → 試算核准 → 年度結算</p></div><div class="al-actions">${alCanOldBalance() ? alButton('back', '返回人工假別額度') : ''}${alButton('refresh', '重新整理')}</div></div><div class="al-message inline-message" aria-live="polite">${alEsc(alState.message)}</div>${!alState.data ? '<p role="status">讀取年資特休資料中…</p>' : `<div class="al-toolbar">${alField('查看年度', 'alYear', alState.year, 'number', 'min="2017" max="2100" data-al-year')}${alButton('export-json', '匯出精確 JSON')}${alButton('export-csv', '匯出核對 CSV')}</div><div class="al-tabs" role="tablist" aria-label="年資特休作業">${tabs.map(([id, label]) => `<button type="button" role="tab" data-al-action="tab" data-tab="${id}" aria-selected="${alState.tab === id}">${label}</button>`).join('')}</div><div data-al-context="${alState.tab}">${({ overview: alRenderOverview, policy: alRenderPolicy, service: alRenderService, grant: alRenderGrant, close: alRenderClose, correction: alRenderCorrection }[alState.tab])()}</div>`}</section>`;
+    const tabs = [['overview', '權利總覽', true], ['report', '年度特休總表', true], ['automation', '自動給假', alCan('policyManage') && alCan('grant')], ['rehire', '重新入職', alCan('rehire')], ['policy', '制度版本', true], ['service', '年資核對', alCan('policyManage')], ['grant', '給假試算', true], ['close', '年度結算', alCan('close')], ['correction', '精確調整', alCan('adjust')]].filter((t) => t[2]);
+    if (alState.data && !tabs.some(([id]) => id === alState.tab)) alState.tab = 'overview';
+    return `<section id="annual-leave-workspace" class="al-workspace" aria-label="年資特休制度"><div class="al-header"><div><h3>年資特休制度</h3><p>先確認制度，再啟用自動給假。特殊情況可個別核對，未休額度另行結算。</p></div><div class="al-actions">${alCanOldBalance() ? alButton('back', '返回人工假別額度') : ''}${alButton('refresh', '重新整理')}</div></div><div class="al-message inline-message" aria-live="polite">${alEsc(alState.message)}</div>${!alState.data ? '<p role="status">讀取年資特休資料中…</p>' : `<div class="al-toolbar">${alField('查看年度', 'alYear', alState.year, 'number', 'min="2017" max="2100" data-al-year')}${alButton('export-json', '匯出精確 JSON')}${alButton('export-csv', '匯出核對 CSV')}</div><div class="al-tabs" role="tablist" aria-label="年資特休作業">${tabs.map(([id, label]) => `<button type="button" role="tab" data-al-action="tab" data-tab="${id}" aria-selected="${alState.tab === id}">${label}</button>`).join('')}</div><div data-al-context="${alState.tab}">${({ overview: alRenderOverview, report: () => alReportView(), automation: () => alAutomationView(), rehire: () => alRenderRehire(), policy: alRenderPolicy, service: () => alRenderService(), grant: alRenderGrant, close: alRenderClose, correction: alRenderCorrection }[alState.tab])()}</div>`}</section>`;
 }
 function alPaint() {
     const root = document.getElementById('annual-leave-workspace');
-    if (root) { root.outerHTML = renderAnnualLeaveWorkspace(); alSetBusy(alState.busy); }
+    if (root) { root.outerHTML = renderAnnualLeaveWorkspace(); alSetBusy(alState.busy); if (alState.tab === 'report' && alState.data) alReportLoad(); }
     if (typeof installWorkbenchPageHelp === 'function') installWorkbenchPageHelp();
 }
 function alSetBusy(busy) {
@@ -153,7 +155,7 @@ async function alSubmit(form) {
             if (!/^\d{4}-\d{2}-\d{2}$/.test(start) || !/^\d{4}-\d{2}-\d{2}$/.test(end) || !reason.join(',').trim()) throw new Error('不計年資期間請填「起日,復職日,原因」，每段一列。');
             return { start, end, reason: reason.join(',') };
         });
-        body = { ...body, excludedPeriods }; delete body.excludedPeriodsText;
+        body = { ...body, excludedPeriods, verified:d.serviceConfirmed===true, takeoverConfirmed:d.serviceConfirmed===true, confirm:d.serviceConfirmed===true }; delete body.excludedPeriodsText;
         const existingService = (alState.data?.services || []).find((row) => row.employeeId === body.employeeId);
         if (existingService && (existingService.frozen || existingService.locked || existingService.hasGrants || (alState.data?.accounts || []).some((a) => a.employeeId === body.employeeId))) body.openingHalfYearOnly = Boolean(existingService.openingHalfYearOnly);
         if (body.employmentType !== 'part_time_proportional') body.entitlementFactor = '1';
@@ -178,8 +180,9 @@ async function alSubmit(form) {
         const result = await requestJson(`/api/browser/annual-leave/${operation}`, { method: 'POST', auth: true, body });
         if (identity !== alState.identity) return;
         if (operation.endsWith('-preview')) {
+            const key = alRequestKey();
             alState.preview = result.preview; alState.previewKind = operation.replace('-preview', ''); alState.previewInput = body;
-            alState.idempotencyKey = window.crypto.randomUUID(); alState.dirty = true; alPaint();
+            alState.idempotencyKey = key; alState.dirty = true; alPaint();
             document.querySelector('#annual-leave-workspace .al-preview')?.scrollIntoView({ block: 'start', behavior: 'smooth' });
         } else {
             alState.dirty = false; alState.drafts = {}; alInvalidatePreview(); await alLoad();
@@ -194,7 +197,7 @@ function alRenderEmployeeEntry(employeeId = '') { return `<div class="al-entry">
 function alRenderReadonlyEmployee(employee) {
     const lots = employee.lots || [], allocations = employee.allocations || [], closures = employee.closures || [], ledger = employee.ledger || [];
     const lotHtml = lots.length ? lots.map((lot) => `<details class="al-details"><summary>${alEsc(lot.acquisitionDate || lot.eventDate || lot.qualifiedOn || lot.id)} · 權利計算快照</summary><div>${alRenderCalculation(lot.calculation || lot.snapshot || lot)}</div></details>`).join('') : alEmpty('此年度尚無已入帳年資特休計算快照；不表示沒有法定休假權利。');
-    const allocationHtml = allocations.map((row) => `<details class="al-details"><summary>${alEsc(row.year)} 年 · ${alEsc(alKind(row.kind))} · 可用 ${alEsc(alExact(row.exact ? row.exact.availableHours : row.availableHours))} 小時</summary><div>${alFacts([['批次代碼', row.id], ['來源批次', row.sourceLotId], ['原給小時', row.grantHours], ['已休小時', row.usedHours], ['待審預占', row.heldHours], ['可用小時', row.availableHours], ['原始精確分數', alFraction(row.availableHours)], ['使用期間', (row.periodStart || '') + ' ～ ' + (row.periodEndExclusive || '') + '（迄日不含）']])}${alWarnings(row.warnings || [])}</div></details>`).join('');
+    const allocationHtml = allocations.map((row) => { const balance = row.exact?.availableHours ?? row.availableHours; return `<details class="al-details"><summary>${alEsc(row.year)} 年 · ${alEsc(alKind(row.kind))} · ${row.expired ? '已到期待結' : '可用'} ${alEsc(alSummaryNumber(balance))} 小時</summary><div>${alFacts([['批次代碼', row.id], ['來源批次', row.sourceLotId], ['原給小時', row.grantHours], ['已休小時', row.usedHours], ['待審預占', row.heldHours], [row.expired ? '已到期待結小時（帳面）' : '可用小時', balance], ['原始精確分數', alFraction(balance)], ['使用期間', (row.periodStart || '') + ' ～ ' + (row.periodEndExclusive || '') + '（迄日不含）']])}${row.expired ? '<p class="al-note">此批已到期，帳面餘額待結算，不列為目前可用額度。</p>' : ''}${alWarnings(row.warnings || [])}</div></details>`; }).join('');
     const closureHtml = closures.map((row) => `<div class="al-card">${alFacts([['年度', row.year], ['處理狀態', row.status === 'wage_pending' || row.mode === 'wage' ? '待未休工資處理（非已付款）' : '協商遞延'], ['小時', row.hours ?? row.quantity ?? row.amount], ['來源批次', row.allocationId || row.sourceLotId]])}</div>`).join('');
     const ledgerHtml = ledger.length ? `<details class="al-details"><summary>權利異動紀錄 · ${ledger.length} 筆</summary><div class="al-table-wrap"><table class="al-table"><thead><tr><th>時間</th><th>類別</th><th>小時</th></tr></thead><tbody>${ledger.map((row) => `<tr><td>${alEsc(alTime(row.createdAt || row.created_at))}</td><td>${alEsc(alKind(row.kind || row.type || row.action))}</td><td>${alEsc(alExact(row.quantity ?? row.hours ?? row.amount))}</td></tr>`).join('')}</tbody></table></div></details>` : '';
     return `<section><h3>${alEsc(employee.employeeId)} ${alEsc(employee.name)}</h3>${alWarnings(employee.warnings || [])}${lotHtml}${allocationHtml ? '<h4>權利批次與餘額</h4>' + allocationHtml : ''}${closureHtml ? '<h4>結算紀錄</h4>' + closureHtml : ''}${ledgerHtml}</section>`;
@@ -227,7 +230,16 @@ async function alOpenEmployeeDetail(employeeId = '') {
     dialog.querySelector('[data-al-detail-year]').onchange = (event) => load(Number(event.target.value));
     document.body.append(dialog); dialog.showModal(); await load(alState.year);
 }
+function alRequestKey() {
+    const provider = window.crypto;
+    if (typeof provider?.randomUUID === 'function') return provider.randomUUID();
+    if (typeof provider?.getRandomValues !== 'function') throw new Error('瀏覽器無法產生作業識別碼，請改用新版瀏覽器。');
+    const bytes = provider.getRandomValues(new Uint8Array(16));
+    return Array.from(bytes, n => n.toString(16).padStart(2, '0')).join('');
+}
 function alResetIdentity(identity = '') {
+    if (typeof alrReset === 'function') alrReset();
+    alState.tab='overview'; alState.year=Number(alToday().slice(0,4)); alState.asOf=alToday(); alState.messageType='';
     document.getElementById('annual-leave-detail-dialog')?.remove();
     Object.assign(alState, { identity, data: null, permissions: {}, open: false, preview: null, previewKind: '', previewInput: null, idempotencyKey: '', drafts: {}, selected: [], dirty: false, busy: false, loading: false, message: '', sequence: alState.sequence + 1 });
 }
@@ -254,6 +266,8 @@ renderLeaveEntitlementWorkspace = function renderWithAnnualLeave() {
 const alPreviousPost = postRenderSetup;
 postRenderSetup = function setupAnnualLeave() {
     alPreviousPost(); alInsertEntries();
+    if (document.querySelector('[data-al-direct] #al-report')) alReportLoad();
+    else if (document.querySelector('#annual-leave-workspace #al-report') && alState.data) alReportLoad();
     if (document.getElementById('annual-leave-workspace') && !alState.data && !alState.loading) alLoad();
 };
 if (typeof spPaint === 'function') { const alPreviousProxyPaint = spPaint; spPaint = function paintAnnualLeaveProxy() { alPreviousProxyPaint(); alInsertEntries(); }; }
@@ -277,7 +291,7 @@ handleRealtimeSyncMessage = async function syncAnnualLeave(payload) {
         if (document.getElementById('annual-leave-workspace')) {
             if (alState.dirty || alState.preview || alState.busy) { alInvalidatePreview(); alMessage('相關資料已有異動，輸入已保留；請重新整理並重新試算後確認。', 'info'); return; }
             await alLoad(); if (payload.type === 'annualLeave') return;
-        } else alState.data = null;
+        } else { alState.data = null; if (document.querySelector('[data-al-direct] #al-report')) alReportLoad(); }
         document.getElementById('annual-leave-detail-dialog')?.remove();
     }
     return alPreviousSync(payload);
@@ -300,7 +314,7 @@ document.addEventListener('click', async (event) => {
         }
         if (action === 'open') {
             if (typeof leDiscard === 'function' && !await leDiscard()) return;
-            alState.open = true; const root = document.getElementById('leave-entitlement-workspace'); if (root) root.outerHTML = renderAnnualLeaveWorkspace(); await alLoad(); return;
+            alState.open = true; alState.tab = 'overview'; const root = document.getElementById('leave-entitlement-workspace'); if (root) root.outerHTML = renderAnnualLeaveWorkspace(); await alLoad(); return;
         }
         if (action === 'revise-policy') {
             if (!alCan('policyManage')) throw new Error('目前沒有制度設定權限。');
@@ -317,7 +331,7 @@ document.addEventListener('click', async (event) => {
         if (['back', 'tab', 'refresh'].includes(action)) {
             if (!alDiscard()) return;
             if (action === 'back') { alState.open = false; document.getElementById('annual-leave-workspace').outerHTML = renderLeaveEntitlementWorkspace(); if (!leState.data) await leLoad(); return; }
-            if (action === 'tab') alState.tab = button.dataset.tab;
+            if (action === 'tab') { alState.tab = button.dataset.tab; alState.message = ''; }
             if (action === 'refresh') await alLoad(); else alPaint(); return;
         }
         if (action === 'cancel-preview') { alInvalidatePreview(); alState.dirty = true; alPaint(); return; }

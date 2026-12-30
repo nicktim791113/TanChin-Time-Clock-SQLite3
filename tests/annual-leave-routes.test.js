@@ -24,7 +24,7 @@ async function fixture() {
         balances: [{ employeeId: 'E001', name: '=HYPERLINK("bad")', year, availableHours: 24 }],
         closures: [{ employeeId: 'E001', year, status: 'pending', consentEvidence: 'PRIVATE-CONSENT' }]
     });
-    const store = { state, employeeView: (ids, year) => {
+    const store = { automation:{status:()=>({config:null,rows:[]}),tick:()=>null}, state, employeeView: (ids, year) => {
         calls.push({ method: 'employeeView', ids, year });
         return { year, employees: ids.map((employeeId) => ({ employeeId, name: employeeId, balances: [], lots: [], closures: [], warnings: [] })) };
     } };

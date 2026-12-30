@@ -977,6 +977,11 @@ function startAutomationScheduler() {
 
     automationInterval = setInterval(() => {
         try {
+            const annual = dbModule.getAnnualLeave()?.automation?.tick({daily:true});
+            if (annual && !annual.error) {
+                mainWindow?.webContents.send('data-updated', {type:'leaveEntitlements'});
+                broadcastBrowserUpdate('leaveEntitlements', {origin:'desktop'});
+            }
             const tasks = dbModule.loadAutomationTasks();
             if (!tasks || tasks.length === 0) return;
 

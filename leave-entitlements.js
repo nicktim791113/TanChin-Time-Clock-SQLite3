@@ -122,7 +122,7 @@ function createLeaveEntitlementStore(sql, addAuditLog) {
     const balances = (employeeIds, requestedYear) => {
         const selectedYear = year(requestedYear), people = staff().filter((employee) => employeeIds.includes(employee.id));
         const precise = selectedYear >= 2017 ? annualProvider?.balances(employeeIds, selectedYear) || [] : [];
-        const personal = grants().filter((g) => employeeIds.includes(g.employee_id) && g.year === selectedYear && !precise.some((a) => a.employee_id === g.employee_id && a.leave_type_id === g.leave_type_id));
+        const personal = grants().filter((g) => employeeIds.includes(g.employee_id) && g.year === selectedYear && !annualProvider?.isPriorEmploymentGrant?.(g.employee_id, g.leave_type_id, selectedYear) && !precise.some((a) => a.employee_id === g.employee_id && a.leave_type_id === g.leave_type_id));
         const result = personal.map((grant) => ({ ...balance(grant), source: 'personal' }));
         for (const type of types()) {
             if (annualType(type)) continue;
@@ -233,7 +233,7 @@ function createLeaveEntitlementStore(sql, addAuditLog) {
         sheet['!autofilter'] = { ref: sheet['!ref'] };
         XLSX.utils.book_append_sheet(book, sheet, '假別額度');
         const summary = XLSX.utils.aoa_to_sheet([['員工編號', '姓名', '假別', '年度', '已核准小時', '待審預占小時', '可用小時', '待確認'],
-            ...data.balances.filter((b) => b.leave_type_id === type.id).map((b) => [b.employee_id, data.employees.find((e) => e.id === b.employee_id)?.name, type.name, data.year, b.usedHours, b.heldHours, b.availableHours, b.warnings.join('；')])]);
+            ...data.balances.filter((b) => b.leave_type_id === type.id).map((b) => [b.employee_id, data.employees.find((e) => e.id === b.employee_id)?.name, type.name, data.year, b.usedHours, b.heldHours, Object.hasOwn(b, 'usableHours') ? b.usableHours : b.availableHours, b.warnings.join('；')])]);
         summary['!cols'] = [16, 18, 16, 10, 18, 20, 18, 80].map((wch) => ({ wch }));
         XLSX.utils.book_append_sheet(book, summary, '目前餘額');
         XLSX.utils.book_append_sheet(book, XLSX.utils.aoa_to_sheet([

@@ -1,5 +1,6 @@
 const crypto = require('node:crypto');
 const calc = require('./annual-leave-calculator');
+const { createAnnualLeaveEmployment } = require('./annual-leave-employment');
 const hash = (value) => crypto.createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const id = () => crypto.randomUUID();
 const json = (value) => JSON.stringify(value);
@@ -44,6 +45,7 @@ function quantity(value, label, allowNegative = false) {
 }
 
 function createAnnualLeaveStore(sql, addAuditLog, options = {}) {
+    const systemTask = Symbol('annual-leave-automation');
     const now = options.now || Date.now, today = () => taipeiDay(now()), previews = new Map();
     sql.exec(`
       CREATE TABLE IF NOT EXISTS annual_leave_policy_versions (id TEXT PRIMARY KEY, leave_type_id TEXT NOT NULL, effective_from TEXT NOT NULL, data_json TEXT NOT NULL, created_at INTEGER NOT NULL, UNIQUE(leave_type_id,effective_from));
@@ -60,6 +62,7 @@ function createAnnualLeaveStore(sql, addAuditLog, options = {}) {
       CREATE TABLE IF NOT EXISTS annual_leave_ledger (id TEXT PRIMARY KEY, account_id TEXT NOT NULL, allocation_id TEXT, request_id TEXT, action TEXT NOT NULL, data_json TEXT NOT NULL, created_at INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS annual_leave_charge_state (account_id TEXT NOT NULL, request_id TEXT NOT NULL, data_json TEXT NOT NULL, PRIMARY KEY(account_id,request_id));
     `);
+    const employment = createAnnualLeaveEmployment(sql, { fail, date, taipeiDay, parse });
     const staff = () => sql.prepare('SELECT id,name,department,hire_date,termination_date AS leave_date FROM employees ORDER BY id').all();
     const policies = () => sql.prepare('SELECT * FROM annual_leave_policy_versions ORDER BY effective_from,id').all().map((r) => ({ halfYearMode: 'prorated', ...parse(r.data_json), id: r.id }));
     const services = () => sql.prepare('SELECT * FROM employee_service_periods ORDER BY employee_id').all().map((r) => ({ ...parse(r.data_json), revision: r.revision }));
@@ -68,8 +71,9 @@ function createAnnualLeaveStore(sql, addAuditLog, options = {}) {
     const legacyRows = (employeeId, typeId) => sql.prepare('SELECT * FROM leave_entitlements WHERE employee_id=? AND leave_type_id=? ORDER BY year').all(employeeId, typeId);
     const employeeEpoch = (employeeId) => sql.prepare('SELECT after_at FROM leave_entitlement_employee_epochs WHERE employee_id=?').get(employeeId)?.after_at || 0;
     const revision = () => hash({
+        automation: sql.prepare('SELECT config FROM annual_leave_automation WHERE id=1').get()?.config,
         staff: staff(), types: sql.prepare('SELECT id,name,enabled,deducts_balance FROM leave_types ORDER BY id').all(),
-        policies: policies(), services: services(), accounts: accounts(),
+        policies: policies(), services: services(), accounts: accounts(), employmentHistory: employment.history(),
         lots: sql.prepare('SELECT * FROM annual_leave_grant_lots ORDER BY id').all(),
         allocations: sql.prepare('SELECT * FROM annual_leave_allocations ORDER BY id').all(),
         adjustments: sql.prepare('SELECT * FROM annual_leave_adjustments ORDER BY id').all(),
@@ -78,7 +82,7 @@ function createAnnualLeaveStore(sql, addAuditLog, options = {}) {
         requests: sql.prepare('SELECT id,employee_id,leave_type_id,start_at,end_at,duration_hours,status,created_at,updated_at FROM leave_requests ORDER BY id').all(),
         charges: sql.prepare('SELECT * FROM leave_entitlement_charges ORDER BY request_id,date').all()
     });
-    function checkRevision(body) { if (body.revision !== revision()) fail('年資、額度、制度或請假資料已變更，請重新整理並預覽。', 409); }
+    function checkRevision(body) { if (body[systemTask]) return; if (body.revision !== revision()) fail('年資、額度、制度或請假資料已變更，請重新整理並預覽。', 409); }
     const entryAudit = (audit, action, target, before, after, why) => addAuditLog(audit({ action, target_type: 'annual_leave', target_id: target, summary: why, before_data: before, after_data: after }));
     function ledger(accountId, allocationId, requestId, action, data) {
         sql.prepare('INSERT INTO annual_leave_ledger VALUES (?,?,?,?,?,?,?)').run(id(), accountId, allocationId || null, requestId || null, action, json(data), now());
@@ -232,6 +236,7 @@ function createAnnualLeaveStore(sql, addAuditLog, options = {}) {
         for (const request of requests) {
             const start = taipeiDay(request.start_at), end = taipeiDay(request.end_at - 1);
             if (end < account.cutoverDate) continue;
+            if (account.employmentHireDate && employment.history(account.employeeId).length && start < account.employmentHireDate) fail('請假跨任職邊界，請先人工核對，不可扣新任職額度。', 409);
             let charges = sql.prepare('SELECT date,units FROM leave_entitlement_charges WHERE request_id=? ORDER BY date').all(request.id);
             if (!charges.length) {
                 const relevant = allocations.filter((a) => a.periodStart <= end && a.periodEndExclusive > start);
@@ -320,6 +325,18 @@ function createAnnualLeaveStore(sql, addAuditLog, options = {}) {
             }
         }
     }
+    // An expired grant still has a balance to settle. It can no longer cover
+    // a new absence. Preserve the ledger totals and derive usable leave separately.
+    function balanceDate(y) {
+        const current = today();
+        if (current < y + '-01-01') return y + '-01-01';
+        if (current > y + '-12-31') return y + '-12-31';
+        return current;
+    }
+    function markExpiry(allocations, y) {
+        const asOf = balanceDate(y);
+        return allocations.map(row => ({...row, expired: row.periodEndExclusive <= asOf}));
+    }
     function balanceRows(employeeIds, requestedYear) {
         const y = year(requestedYear), from = `${y}-01-01`, end = `${y + 1}-01-01`;
         return accounts().filter((a) => employeeIds.includes(a.employeeId) && a.cutoverDate < end).map((a) => {
@@ -334,24 +351,33 @@ function createAnnualLeaveStore(sql, addAuditLog, options = {}) {
             const dayHours = allocations[0]?.dayHours || a.dayHours, mixedDayHours = allocations.some((r) => cmp(r.dayHours, dayHours) !== 0);
             const grantDays = sum(allocations.filter((r) => r.kind !== 'carry').map((r) => div(r.hours, r.dayHours)));
             const availableDays = warnings.length || (mixedDayHours && overflow.length) ? null : sub(sum(allocations.map((r) => div(r.availableHours, r.dayHours))), div(sum(overflow.map((r) => r.amount)), dayHours));
+            const usableAsOf = balanceDate(y);
+            const expiredHours = sum(allocations.filter(r => r.periodEndExclusive <= usableAsOf)
+                .map(r => maximum('0', r.availableHours)));
+            const unavailable = allocations.filter(r => r.periodEndExclusive <= usableAsOf || r.periodStart > usableAsOf);
+            const usableHours = warnings.length ? null : sub(available, sum(unavailable.map(r => maximum('0', r.availableHours))));
+            const usableDays = availableDays == null ? null : sub(availableDays,
+                sum(unavailable.map(r => div(maximum('0', r.availableHours), r.dayHours))));
             return { employee_id: a.employeeId, leave_type_id: a.leaveTypeId, year: y, mode: 'annual_ledger', accounting_start: a.cutoverDate,
                 dayHours: mixedDayHours ? null : numeric(dayHours), mixedDayHours, grantDays: numeric(grantDays), grantHours: numeric(grant), carryHours: numeric(carry),
                 adjustmentHours: numeric(sub(adjustment, closed)), usedHours: numeric(add(used, sum(overflow.filter((r) => r.status === 'used').map((r) => r.amount)))),
                 heldHours: numeric(add(held, sum(overflow.filter((r) => r.status === 'held').map((r) => r.amount)))), availableHours: warnings.length ? null : numeric(available),
                 availableDays: availableDays == null ? null : numeric(availableDays), warnings, records: [],
-                exact: { grantHours: grant, carryHours: carry, adjustmentHours: adjustment, closedHours: closed, usedHours: add(used, sum(overflow.filter((r) => r.status === 'used').map((r) => r.amount))),
+                usableAsOf, usableHours: usableHours == null ? null : numeric(usableHours),
+                usableDays: usableDays == null ? null : numeric(usableDays), expiredHours: numeric(expiredHours),
+                exact: { usableHours, usableDays, expiredHours, grantHours: grant, carryHours: carry, adjustmentHours: adjustment, closedHours: closed, usedHours: add(used, sum(overflow.filter((r) => r.status === 'used').map((r) => r.amount))),
                     heldHours: add(held, sum(overflow.filter((r) => r.status === 'held').map((r) => r.amount))), availableHours: warnings.length ? null : available, availableDays },
                 period: a.period, summaryScope: a.period === 'anniversary' ? 'overlapping_source_lifetimes' : 'calendar_year', accountId: a.id, calculationDetailsAvailable: true };
         });
     }
     function state(requestedYear) {
         const y = year(requestedYear), all = accounts().map(compute), people = staff();
-        return { year: y, today: today(), revision: revision(), policies: policies().map((policy) => ({ ...policy, canRevise: policyCanRevise(policy) })), employees: people, services: services(),
+        return { employmentHistory: employment.history(), year: y, today: today(), revision: revision(), policies: policies().map((policy) => ({ ...policy, canRevise: policyCanRevise(policy) })), employees: people, services: services(),
             leaveTypes: sql.prepare('SELECT id,name,enabled,deducts_balance FROM leave_types ORDER BY display_order,id').all(),
             accounts: all.map((s) => ({ ...s.account, warnings: s.warnings.map((w) => w.message) })),
             balances: balanceRows(people.map((p) => p.id), y),
             lots: all.flatMap((s) => s.lots.map((l) => ({ ...l, employeeId: s.account.employeeId }))),
-            allocations: all.flatMap((s) => s.allocations),
+            allocations: markExpiry(all.flatMap((s) => s.allocations), y),
             ledger: all.flatMap((s) => sql.prepare('SELECT * FROM annual_leave_ledger WHERE account_id=? ORDER BY created_at,id').all(s.account.id).map((r) => ({ id: r.id, employeeId: s.account.employeeId, allocationId: r.allocation_id, requestId: r.request_id, action: r.action, createdAt: r.created_at, ...parse(r.data_json) }))),
             closures: all.flatMap((s) => s.closures.filter((c) => c.year === y).map((c) => ({ ...c, employeeId: s.account.employeeId }))) };
     }
@@ -404,7 +430,7 @@ function createAnnualLeaveStore(sql, addAuditLog, options = {}) {
                 { code: 'SERVICE_VERSION_HOURS', message: '來源日數乘取得日適用正常工時；跨版本不得用最新工時覆寫過往權利。', mixedDayHours: all.mixedDayHours }
             ]) };
     }
-    function prepareGrant(body) {
+    function prepareGrant(body, bootstrapDate = null) {
         checkRevision(body);
         const y = year(body.year), asOf = date(body.asOf), why = text(body.reason, '給假原因');
         const policy = policies().find((p) => p.id === body.policyId);
@@ -439,12 +465,14 @@ function createAnnualLeaveStore(sql, addAuditLog, options = {}) {
             }
             const accountId = oldAccount?.id || `new:${person.id}:${policy.leaveTypeId}`;
             const existing = oldAccount ? lotsFor(oldAccount.id) : [], allAllocations = oldAccount ? compute(oldAccount).allocations : [];
-            const newLots = calculation.sourceLots.filter((l) => l.status === 'acquired' && l.acquisitionDate >= service.cutoverDate && l.acquisitionDate >= policy.effectiveFrom && (!nextPolicy || l.acquisitionDate < nextPolicy.effectiveFrom) && !existing.some((e) => e.eventKey === l.eventKey));
-            const lotPlans = newLots.map((source) => {
+            const newLots = calculation.sourceLots.filter((l) => l.status === 'acquired' && ((l.acquisitionDate >= service.cutoverDate && l.acquisitionDate >= policy.effectiveFrom) || (bootstrapDate && !oldAccount && policy.period === 'calendar_year' && l.acquisitionDate < bootstrapDate && l.periodEndExclusive > bootstrapDate && service.cutoverDate === bootstrapDate)) && (!nextPolicy || l.acquisitionDate < nextPolicy.effectiveFrom) && !existing.some((e) => e.eventKey === l.eventKey));
+            const lotPlans = newLots.map((original) => {
+                const source = bootstrapDate ? { ...original, bootstrapDate } : original;
                 const allocations = [];
                 if (policy.period === 'anniversary') allocations.push({ year: Number(source.acquisitionDate.slice(0, 4)), periodStart: source.acquisitionDate, periodEndExclusive: source.periodEndExclusive, hours: source.statutoryHours, rawDays: source.statutoryDays, dayHours: source.dayHours, serviceVersionId: source.serviceVersionId });
                 else {
                     for (let sliceYear = Number(source.periodStart.slice(0, 4)); sliceYear <= Number(source.periodEndExclusive.slice(0, 4)); sliceYear++) {
+                        if (bootstrapDate && sliceYear < Number(bootstrapDate.slice(0, 4))) continue;
                         const part = calc.partitionLot(source, { year: sliceYear, prorationBasis: policy.prorationBasis });
                         if (part && cmp(part.rawDays, '0') > 0) allocations.push({ year: sliceYear,
                             periodStart: source.acquisitionDate > `${sliceYear}-01-01` ? source.acquisitionDate : `${sliceYear}-01-01`, periodEndExclusive: `${sliceYear + 1}-01-01`,
@@ -574,7 +602,7 @@ function createAnnualLeaveStore(sql, addAuditLog, options = {}) {
             if (!p.oldAccount) {
                 const openingTerms = serviceVersionAt(p.service, p.service.cutoverDate);
                 const account = { employeeId: p.person.id, leaveTypeId: p.policy.leaveTypeId, dayHours: openingTerms.dayHours, period: p.policy.period,
-                    cutoverDate: p.service.cutoverDate, employeeEpoch: employeeEpoch(p.person.id), serviceSnapshot: p.service,
+                    cutoverDate: p.service.cutoverDate, employmentHireDate: p.service.hireDate, employeeEpoch: employeeEpoch(p.person.id), serviceSnapshot: p.service,
                     legacySnapshot: legacyRows(p.person.id, p.policy.leaveTypeId), createdAt: now() };
                 sql.prepare('INSERT INTO annual_leave_accounts VALUES (?,?,?,?,?,?)').run(accountId, p.person.id, p.policy.leaveTypeId, 1, json(account), now());
                 if (p.opening) addAllocation(accountId, null, Number(p.service.cutoverDate.slice(0, 4)), { kind: 'opening', hours: p.service.openingHours,
@@ -667,7 +695,7 @@ function createAnnualLeaveStore(sql, addAuditLog, options = {}) {
             const allocations = s.allocations.filter((r) => r.periodStart < end && r.periodEndExclusive > from);
             const included = new Set(allocations.map((r) => r.id)), sourceIds = new Set(allocations.map((r) => r.sourceLotId).filter(Boolean));
             return { employeeId: a.employeeId, name: people.find((p) => p.id === a.employeeId)?.name || '', leaveTypeId: a.leaveTypeId,
-                balances: balanceRows([a.employeeId], y).filter((b) => b.leave_type_id === a.leaveTypeId), allocations,
+                balances: balanceRows([a.employeeId], y).filter((b) => b.leave_type_id === a.leaveTypeId), allocations: markExpiry(allocations, y),
                 lots: s.lots.filter((l) => sourceIds.has(l.id)).map(({ reason, policy, ...l }) => calculationForEmployee({ ...l, policy: { name: policy.name, period: policy.period, rounding: policy.rounding, prorationBasis: policy.prorationBasis, halfYearMode: policy.halfYearMode || 'prorated' } })),
                 closures: s.closures.filter((c) => included.has(c.allocationId)).map(({ evidence, agreementDate, reason, ...c }) => c),
                 ledger: sql.prepare('SELECT * FROM annual_leave_ledger WHERE account_id=? ORDER BY created_at,id').all(a.id).filter((r) => included.has(r.allocation_id)).map((r) => ({ id: r.id, allocationId: r.allocation_id, requestId: r.request_id, action: r.action, createdAt: r.created_at, amount: parse(r.data_json).amount || parse(r.data_json).delta })),
@@ -675,16 +703,93 @@ function createAnnualLeaveStore(sql, addAuditLog, options = {}) {
         });
         return { year: y, employees };
     }
+    function rehire(body, audit) {
+        return sql.transaction(() => {
+            checkRevision(body);
+            if (body.confirm !== true) fail('請確認重新入職及舊任職已完成核對。');
+            const why = text(body.reason, '重新入職原因'), hireDate = date(body.hireDate);
+            const person = staff().find((p) => p.id === body.employeeId);
+            if (!person) fail('員工已不存在。', 404);
+            const previousHire = date(person.hire_date), leaveDate = date(person.leave_date);
+            if (leaveDate < previousHire || hireDate <= leaveDate || hireDate > today() || hireDate > '2100-12-31' || hireDate < '2017-01-01') fail('須先確認合法離職區間；重新入職日須晚於最後在職日且不得為未來日期。');
+            const oldService = services().find((p) => p.employeeId === person.id);
+            const oldAccounts = accounts().filter((a) => a.employeeId === person.id);
+            if (oldAccounts.length && !oldService || oldService && (oldService.reviewRequired || oldService.hireDate !== previousHire || (oldService.leaveDate || '') !== leaveDate)) fail('舊任職年資或離職日尚未完成核對，不可重新入職。', 409);
+            const archivedPeriods = employment.history(person.id);
+            const preCutoverSettled = oldService?.verified && oldService?.takeoverConfirmed && oldService.cutoverDate > leaveDate && cmp(oldService.openingHours, '0') === 0;
+            if (archivedPeriods.some((h) => h.leaveDate >= previousHire || h.rehireDate > previousHire)) fail('任職區間與封存歷史重疊，請先人工核對。', 409);
+            if (oldService) {
+                if (!oldAccounts.length && cmp(oldService.openingHours, '0') > 0) fail('舊任職接管餘額尚未入帳結算，請先核對。', 409);
+                if (!oldAccounts.length) {
+                    const oldCalendar = calc.calculate(calculatorInput(person, oldService, { period: 'anniversary', prorationBasis: 'calendar_month', rounding: 'raw' }, Number(leaveDate.slice(0, 4)), leaveDate));
+                    if (oldCalendar.sourceLots.some((lot) => lot.status === 'acquired' && lot.acquisitionDate >= oldService.cutoverDate)) fail('舊任職仍有已取得而未入帳的資格，缺少制度也不能視為已結清；請先人工核對。', 409);
+                }
+                for (const policy of policies().filter((p) => p.effectiveFrom <= leaveDate && !preCutoverSettled)) {
+                    const due = prepareGrant({ revision: revision(), employeeIds: [person.id], policyId: policy.id, year: Number(leaveDate.slice(0, 4)), asOf: leaveDate, reason: why });
+                    if (due.blocked || due.rows.some((row) => row.lots?.length || cmp(row.totalPostedHours || '0', '0') > 0)) fail('舊任職仍有應給未入帳來源或年資待核對，請先完成給假及離職結算。', 409);
+                }
+            }
+            const snapshots = oldAccounts.map(compute);
+            for (const view of snapshots) {
+                if (view.warnings.length || view.unfunded.length || view.allocations.some((a) => cmp(a.heldHours, '0') > 0 || cmp(a.availableHours, '0') !== 0 || a.warnings.length)) fail('舊任職仍有未結清餘額、待審預占或未覆蓋請假，請先完成離職結算。', 409);
+                if (view.closures.some((c) => c.closureType !== 'termination' && c.mode === 'carry' && view.allocations.some((a) => a.closureId === c.id && cmp(a.availableHours, '0') > 0))) fail('舊任職遞延來源尚未結清。', 409);
+            }
+            const oldTypes = new Set(['annual', ...oldAccounts.map((a) => a.leaveTypeId), ...policies().map((p) => p.leaveTypeId), ...sql.prepare("SELECT id FROM leave_types WHERE trim(name) IN ('特休','特休假','特別休假')").all().map((t) => t.id)]);
+            const legacyEntitlements = sql.prepare('SELECT * FROM leave_entitlements WHERE employee_id=? ORDER BY leave_type_id,year').all(person.id).filter((row) => oldTypes.has(row.leave_type_id));
+            for (const request of sql.prepare("SELECT * FROM leave_requests WHERE employee_id=? AND created_at>? AND status IN ('approved','pending_supervisor','pending_admin')").all(person.id, employeeEpoch(person.id))) {
+                if (!oldTypes.has(request.leave_type_id)) continue;
+                const start = taipeiDay(request.start_at), end = taipeiDay(request.end_at - 1);
+                if (request.end_at > request.start_at && request.status === 'approved' && archivedPeriods.some((h) => h.settled && start >= h.hireDate && end <= h.leaveDate)) continue;
+                if (start < previousHire || end > leaveDate || request.end_at <= request.start_at) fail('舊申請日期超出原任職或與新任職衝突，請先人工核對。', 409);
+                if (request.status !== 'approved') fail('舊任職仍有待審預占，請先結案。', 409);
+                if (preCutoverSettled && end < oldService.cutoverDate) continue;
+                if (!oldAccounts.some((a) => a.leaveTypeId === request.leave_type_id)) fail('舊任職請假尚無已核對結算權利帳，請先人工核對。', 409);
+            }
+            if (!oldAccounts.length && legacyEntitlements.length && !preCutoverSettled) fail('舊人工額度尚未完成接管及離職結算，請先核對。', 409);
+            if (body.serviceDate && date(body.serviceDate) !== hireDate) fail('併計舊年資或另有協議須先人工核對；重新入職預設自新到職日起算，不可直接自動認列。', 409);
+            const employmentId = id();
+            const archived = { id: employmentId, employeeId: person.id, hireDate: previousHire, leaveDate, rehireDate: hireDate, reason: why, closedAt: now(),
+                legacyEntitlements, serviceDate: oldService?.serviceDate || previousHire, settled: true, settlementStatus: 'closed', serviceSnapshot: oldService || null,
+                accounts: snapshots.map((view) => ({ ...view, requestRows: [...view.requestRows].map(([requestId, rows]) => ({ requestId, rows })) })) };
+            sql.prepare('INSERT INTO annual_leave_employment_history VALUES (?,?,?,?)').run(employmentId, person.id, json(archived), now());
+            sql.prepare('UPDATE annual_leave_accounts SET active=0 WHERE employee_id=? AND active=1').run(person.id);
+            sql.prepare('DELETE FROM employee_service_periods WHERE employee_id=?').run(person.id);
+            sql.prepare("UPDATE employees SET hire_date=?,termination_date='' WHERE id=?").run(hireDate, person.id);
+            const result = saveService({ revision: revision(), employeeId: person.id, serviceDate: hireDate, serviceEffectiveFrom: hireDate, cutoverDate: hireDate,
+                dayHours: body.dayHours ?? '8', employmentType: body.employmentType || 'full_time', entitlementFactor: body.entitlementFactor || '1', factorBasis: body.factorBasis || '',
+                excludedPeriods: [], openingHours: '0', openingExpires: hireDate.slice(0, 4) + '-12-31', openingSource: '重新入職：舊任職已封存，新任職期初為零。', takeoverConfirmed: true, verified: true,
+                edgeDateConfirmed: body.edgeDateConfirmed === true, confirm: true, reason: why }, audit);
+            // An applicable approved policy can own a new zero account before
+            // the first milestone. Pending new-period leave must never fall back
+            // to the historical manual balance. No policy means no invented account.
+            const applicable = new Map();
+            for (const policy of policies().filter((p) => p.effectiveFrom <= hireDate)) applicable.set(policy.leaveTypeId, policy);
+            for (const policy of applicable.values()) {
+                const initial = prepareGrant({ revision: revision(), employeeIds: [person.id], policyId: policy.id, year: Number(hireDate.slice(0, 4)), asOf: hireDate, reason: why });
+                if (initial.blocked) fail('新任職的適用制度或年資仍待核對，整筆重新入職未套用。', 409);
+                postGrant(initial, employmentId);
+            }
+            reconcile();
+            entryAudit(audit, 'annual_leave_rehire', person.id, archived, result.service, why);
+            return { employmentId, service: result.service, employmentHistory: employment.history(person.id) };
+        })();
+    }
     function removeEmployees(ids) {
         for (const employeeId of ids) {
             sql.prepare('UPDATE annual_leave_accounts SET active=0 WHERE employee_id=? AND active=1').run(employeeId);
             sql.prepare('DELETE FROM employee_service_periods WHERE employee_id=?').run(employeeId);
         }
     }
-    return { state, revision, today, policies, savePolicy, reviseUnusedPolicy, saveService, employeeView, balances: balanceRows, reconcile, removeEmployees,
-        isManaged: (employeeId, typeId, requestedYear) => accounts().some((a) => a.employeeId === employeeId && a.leaveTypeId === typeId && a.cutoverDate < `${Number(requestedYear) + 1}-01-01`),
+    const store = { state, revision, today, policies, savePolicy, reviseUnusedPolicy, saveService, rehire, assertRoster: employment.assertRoster, employeeView, balances: balanceRows, reconcile, removeEmployees,
+        isPriorEmploymentGrant: (employeeId, typeId, requestedYear) => employment.history(employeeId).some((h) => h.rehireDate < `${Number(requestedYear) + 1}-01-01` && (h.accounts.some((v) => v.account.leaveTypeId === typeId) || h.legacyEntitlements?.some((r) => r.leave_type_id === typeId) || typeId === 'annual')),
+        isManaged: (employeeId, typeId, requestedYear) => accounts().some((a) => a.employeeId === employeeId && a.leaveTypeId === typeId && a.cutoverDate < `${Number(requestedYear) + 1}-01-01`) || employment.history(employeeId).some((h) => h.rehireDate < `${Number(requestedYear) + 1}-01-01` && (h.accounts.some((v) => v.account.leaveTypeId === typeId) || h.legacyEntitlements?.some((r) => r.leave_type_id === typeId) || typeId === 'annual')),
         grantPreview: (body, ctx) => preview('grant', body, ctx), grantConfirm: (body, audit, ctx) => confirm('grant', body, audit, ctx),
         closePreview: (body, ctx) => preview('close', body, ctx), closeConfirm: (body, audit, ctx) => confirm('close', body, audit, ctx),
-        correctionPreview: (body, ctx) => preview('correction', body, ctx), correctionConfirm: (body, audit, ctx) => confirm('correction', body, audit, ctx) };
+        correctionPreview: (body, ctx) => preview('correction', body, ctx), correctionConfirm: (body, audit, ctx) => confirm('correction', body, audit, ctx),
+        chargeSnapshots: (employeeId) => accounts().filter((a) => !employeeId || a.employeeId === employeeId).map((a) => { const view = compute(a); return { accountId: a.id, employeeId: a.employeeId, requestRows: [...view.requestRows].map(([requestId, rows]) => ({ requestId, rows })), unfunded: view.unfunded, warnings: view.warnings }; }) };
+    store.automation = require('./annual-leave-automation').createAnnualLeaveAutomation({ store, sql, now, today, addAuditLog, staff, accounts, services, calculateServiceVersions, prepareGrant, postGrant, compute, lotsFor, entryAudit,
+        saveServiceAuto: (body, audit) => saveService({ ...body, [systemTask]: true }, audit),
+        prepareAuto: (body, start) => prepareGrant({ ...body, [systemTask]: true }, start) });
+    return store;
 }
 module.exports = { createAnnualLeaveStore };

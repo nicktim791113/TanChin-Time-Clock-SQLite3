@@ -4,7 +4,7 @@ const vm = require('node:vm');
 const fs = require('node:fs');
 const path = require('node:path');
 
-function loadHelp({ role = 'admin', section = 'salaryAdvances', salaryVisible = true, page, dialogStage = '', correctionDialog = false, attendanceVisible = false, conditionalVisible = false, conditionalDialog = false } = {}) {
+function loadHelp({ role = 'admin', section = 'salaryAdvances', salaryVisible = true, page, dialogStage = '', correctionDialog = false, attendanceVisible = false, conditionalVisible = false, conditionalDialog = false, annualTab = '', annualVisible = true, directReport = false } = {}) {
     let toolbar, activeStage = dialogStage, paints = 0;
     const salaryDialog = { querySelector: () => ({ dataset: { saForm: activeStage } }) };
     const salaryRoot = { closest: () => salaryVisible ? null : {}, querySelector: (selector) => selector === '.workspace-subnav-content' ? workspace : selector === '.sa-dialog[open]' && activeStage ? salaryDialog : null };
@@ -16,7 +16,7 @@ function loadHelp({ role = 'admin', section = 'salaryAdvances', salaryVisible = 
         state: { dashboard: { role }, activeSections: { [role]: section }, activeSubSections: {} },
         ...(page ? { saState: { page }, saPaint() { paints++; } } : {}),
         document: {
-            getElementById: (id) => id === 'salary-advance-workspace' ? salaryRoot : (id === 'employee-attendance-workspace' && attendanceVisible) || (id === 'conditional-overtime-settings' && conditionalVisible) ? { closest: () => null } : null,
+            getElementById: (id) => id === 'annual-leave-workspace' && annualTab ? { closest: () => annualVisible ? null : {}, querySelector: () => ({ dataset: { alContext: annualTab } }) } : id === 'al-report' && directReport ? { closest: () => null } : id === 'salary-advance-workspace' ? salaryRoot : (id === 'employee-attendance-workspace' && attendanceVisible) || (id === 'conditional-overtime-settings' && conditionalVisible) ? { closest: () => null } : null,
             querySelector: (selector) => (selector === '#approved-correction-dialog[open]' && correctionDialog) || (selector === '#conditional-overtime-dialog[open]' && conditionalDialog) ? {} : selector === '#salary-advance-workspace' ? salaryRoot : null,
             addEventListener() {}, createElement: () => ({}), body: { dataset: {} }
         },
@@ -232,4 +232,58 @@ test('attendance help explains permission-scoped raw and daily evidence and cale
     assert.equal(admin.run('workbenchHelpContext().topic[0]'), '出勤工作日');
     assert.match(admin.describe({ name: 'reason', label: '原因' }), /必填.*查核/);
     assert.match(admin.describe({ name: 'workdays', label: '工作日' }), /例外優先/);
+});
+
+function annualDescription(ui, { dataset = {}, name = '', selectors = [], form = '' } = {}) {
+    ui.run(`helpControl={name:${JSON.stringify(name)},dataset:${JSON.stringify(dataset)},getAttribute:()=>null,textContent:'PRIVATE EMPLOYEE',closest:(s)=>s==='form'?helpAnnualForm:null,matches:(s)=>${JSON.stringify(selectors)}.includes(s),get value(){throw Error('must not inspect private values')}};
+        helpAnnualForm={dataset:{},querySelector:()=>null,matches:(s)=>s===${JSON.stringify(form)}}`);
+    return ui.run('workbenchControlDescription(helpControl,workbenchHelpContext(false))');
+}
+
+test('annual report help follows management tabs and the direct leave entry without falling back to other pages', () => {
+    const managed = loadHelp({ salaryVisible: false, annualTab: 'report', directReport: true });
+    assert.equal(managed.run('workbenchHelpContext(false).section'), 'annual');
+    assert.equal(managed.run('workbenchHelpContext(false).topic[0]'), '全公司年度特休總表');
+    assert.match(managed.run('workbenchHelpContext(false).topic[3].join()'), /目前可用.*當前帳務.*不是截止日歷史餘額/);
+    const direct = loadHelp({ salaryVisible: false, section: 'leave', directReport: true });
+    assert.equal(direct.run('workbenchHelpContext(false).root'), '#al-report');
+    assert.equal(direct.run('workbenchHelpContext(false).sub'), 'annualReport');
+    assert.match(direct.run('workbenchHelpContext(false).topic[3].join()'), /未建帳.*—.*不可當成 0/);
+    const hidden = loadHelp({ salaryVisible: false, section: 'reports', annualTab: 'automation', annualVisible: false });
+    assert.equal(hidden.run('workbenchHelpContext(false).topic[0]'), '考勤報表');
+    assert.match(annualDescription(direct, { dataset: { alrFilter: 'asOf' } }), /目前可用仍是當前帳務/);
+    assert.match(annualDescription(direct, { selectors: ['button[type="submit"]'], form: '[data-alr-form]' }), /只讀取.*不入帳/);
+    assert.match(annualDescription(direct, { dataset: { alrAction: 'xlsx' } }), /已查詢條件.*精確分數/);
+    assert.match(annualDescription(direct, { selectors: ['[data-alr-detail]'] }), /封存任職段.*唯讀/);
+    assert.equal(direct.run('workbenchControlLabel(helpControl)'), '查看員工特休來源明細');
+});
+
+test('automation help distinguishes no-write preview, explicit ongoing authorization, exceptions and pause', () => {
+    const ui = loadHelp({ salaryVisible: false, annualTab: 'automation' });
+    assert.equal(ui.run('workbenchHelpContext(false).topic[0]'), '自動給假設定');
+    assert.match(ui.run('workbenchHelpContext(false).topic[2].join()'), /先.*制度.*原到職日.*前期已結清.*尚未到啟用日只能預覽/);
+    assert.match(ui.run('workbenchHelpContext(false).topic[3].join()'), /15 分鐘.*資格日在制度生效前.*不重複發給.*暫停不刪除/);
+    assert.match(annualDescription(ui, { selectors: ['button[type="submit"]'], form: '[data-ala-plan]' }), /回滾.*不寫入/);
+    assert.match(annualDescription(ui, { selectors: ['button[type="submit"]'], form: '[data-ala-confirm]' }), /持續自動給假.*尚未到啟用日不可確認/);
+    assert.match(annualDescription(ui, { dataset: { alaAction: 'pause' } }), /已入帳.*保留.*重新試算確認/);
+    assert.match(annualDescription(ui, { name: 'exclude' }), /持續生效.*取消勾選/);
+    assert.match(annualDescription(ui, { name: 'settled' }), /本人.*前期已結清/);
+    assert.match(annualDescription(ui, { selectors: ['[data-ala-open]'] }), /開啟本身不會建立額度/);
+});
+
+test('service and rehire help preserve exact opening balances, human confirmation and archived employment', () => {
+    const ui = loadHelp({ salaryVisible: false, annualTab: 'service' });
+    const instructions = ui.run('workbenchHelpContext(false).topic[2].join()');
+    assert.match(instructions, /每日 8|本人勾選一項確認/);
+    assert.match(instructions, /日期選取.*0 不要求期限或來源.*已儲存資料/);
+    assert.match(annualDescription(ui, { name: 'openingInput' }), /1\/3.*沒有舊假填 0/);
+    assert.match(annualDescription(ui, { name: 'openingExpires' }), /餘額 0 不要求期限/);
+    assert.match(annualDescription(ui, { name: 'serviceConfirmed' }), /本人.*舊帳餘額與來源/);
+    assert.match(annualDescription(ui, { dataset: { alEmployment: 'qualification' } }), /已儲存.*未存修改尚未生效.*不入帳/);
+    const rehire = loadHelp({ salaryVisible: false, annualTab: 'rehire' });
+    assert.equal(rehire.run('workbenchHelpContext(false).topic[0]'), '重新入職');
+    assert.match(rehire.run('workbenchHelpContext(false).topic[3].join()'), /人員編輯.*身份模擬.*舊到離職日.*不會覆寫.*併計舊年資/);
+    assert.match(annualDescription(rehire, { selectors: ['button[type="submit"]'], form: '[data-al-rehire]' }), /原工號.*歷史封存保留.*不覆寫/);
+    assert.match(annualDescription(rehire, { name: 'serviceDate' }), /新到職日.*併計舊年資.*人工核對/);
+    assert.match(rehire.run("workbenchHelpTopics['annual.close'][3].join()"), /待未休工資不是已核薪或已付款/);
 });

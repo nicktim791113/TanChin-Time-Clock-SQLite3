@@ -13080,6 +13080,7 @@ const workspaceSubnavConfigs = {
                             // ★ [5] 子導覽徽章同步顯示全部筆數，不再只顯示目前 50 筆頁面。
                             badge: (datasets) => String(datasets.leave?.requestsPage?.totalCount || 0)
                         },
+                        { id: "annualReport", label: "年度特休總表", visible: () => typeof alCanOpen === "function" && alCanOpen(), render: () => renderAnnualReportPanel() },
                         { id: "usage", label: "請假使用總覽", panelIndex: 7, visible: () => hasCurrentAdminPermission("admin.leave.review") },
                         { id: "changes", label: "更正／作廢需求", visible: () => hasCurrentAdminPermission("admin.leave.review") && typeof renderApprovedChangeInbox === "function", render: () => renderApprovedChangeInbox("leave") }
                     ]

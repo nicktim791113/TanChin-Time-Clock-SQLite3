@@ -61,7 +61,7 @@ function exportSnapshot(state, year, employeeView) {
         'carryHours', 'settlementHours', 'pendingHours', 'unpaidHours', 'createdAt', 'calculatedAt'];
     const pick = (row, fields) => Object.fromEntries(fields.filter((key) => Object.hasOwn(row, key)).map((key) => [key, row[key]]));
     const allocationFields = ['id', 'sourceLotId', 'year', 'kind', 'periodStart', 'periodEndExclusive', 'sourceYear',
-        'dayHours', 'grantHours', 'adjustedHours', 'closedHours', 'usedHours', 'heldHours', 'availableHours', 'warnings', 'halfYearMode', 'settlementRule', 'openingHalfYearOnly'];
+        'dayHours', 'grantHours', 'adjustedHours', 'closedHours', 'usedHours', 'heldHours', 'availableHours', 'expired', 'warnings', 'halfYearMode', 'settlementRule', 'openingHalfYearOnly'];
     const lotFields = ['id', 'eventKey', 'serviceMonths', 'acquisitionDate', 'baseAcquisitionDate', 'periodStart', 'periodEndExclusive',
         'baselineStatutoryDays', 'statutoryDays', 'statutoryHours', 'status', 'policy', 'calculation'];
     return {
@@ -86,6 +86,7 @@ function attachAnnualLeaveRoutes(server, { db, requireSession, hasPermission, au
         const access = Object.fromEntries(Object.entries(ANNUAL_LEAVE_PERMISSIONS).map(([key, code]) => [key, can(code)]));
         access.view = access.view || access.policyManage || access.grant || access.close || access.adjust;
         if (session.impersonation?.active) for (const key of ['policyManage', 'grant', 'close', 'adjust']) access[key] = false;
+        access.rehire = !session.impersonation?.active && access.policyManage && access.grant && can('admin.people.edit');
         return access;
     };
     const permit = (key, write = false) => (request, response, next) => {
@@ -102,11 +103,58 @@ function attachAnnualLeaveRoutes(server, { db, requireSession, hasPermission, au
     };
     const root = '/api/browser/annual-leave';
     server.get(root, requireSession, permit('view'), handle((request, response) => {
-        response.json({ success: true, annualLeave: store().state(readYear(request.query.year)), permissions: permissions(request.browserSession) });
+        const access=permissions(request.browserSession);
+        const annualLeave=store().state(readYear(request.query.year));
+        if (!access.rehire) delete annualLeave.employmentHistory;
+        if(access.policyManage && access.grant) annualLeave.automation=store().automation.status();
+        response.json({ success:true,annualLeave,permissions:access });
     }));
     server.get(`${root}/policies`, requireSession, permit('view'), handle((request, response) => {
         const state = store().state(readYear(request.query.year));
         response.json({ success: true, policies: state.policies, revision: state.revision, permissions: permissions(request.browserSession) });
+    }));
+    const auditFor = request => entry => auditEntry(request,entry);
+    const canAutomate = [permit('policyManage', true), permit('grant', true)];
+    const excel = (res,filename,data) => {
+        res.set('Content-Disposition', 'attachment; filename="'+filename+'.xlsx"');
+        res.type('application/vnd.openxmlformats-officedocument.spreadsheetml.sheet').send(data);
+    };
+    for (const ext of ['', '.xlsx']) {
+        server.get(root+'/report'+ext, requireSession, permit('view'), handle((request,response)=>{
+            const reportModule=require('./annual-leave-report');
+            const data=reportModule.report(db,{ ...request.query,year:readYear(request.query.year) });
+            if (ext) return excel(response,'annual-report-'+data.year,reportModule.workbook(data));
+            response.json({success:true,report:data});
+        }));
+    }
+    server.get(root+'/qualification',requireSession,permit('policyManage'),handle((request,response)=>{
+        response.json({success:true,qualification:store().automation.qualification(request.query.employeeId)});
+    }));
+    server.post(root+'/rehire',requireSession,...canAutomate,permitRehire,handle((request,response)=>{
+        const result=store().rehire(requestBody(request),auditFor(request));
+        store().automation.tick();
+        notify(request,true);
+        response.json({success:true,employmentId:result.employmentId,message:'重新入職完成，舊任職已封存，新年資獨立計算。'});
+    }));
+    function permitRehire(req,res,next) {
+        if (permissions(req.browserSession).rehire) return next();
+        res.status(403).json({success:false,error:'重新入職須同時具備人員編輯、特休制度與給假權限。'});
+    }
+    server.post(root+'/automation-preview',requireSession,...canAutomate,handle((request,response)=>{
+        response.json({success:true,preview:store().automation.preview(requestBody(request),requestContext(request))});
+    }));
+    server.post(root+'/automation-export',requireSession,...canAutomate,handle((request,response)=>{
+        excel(response,'annual-enrollment',store().automation.workbook(requestBody(request).previewToken,requestContext(request)));
+    }));
+    server.post(root+'/automation-confirm',requireSession,...canAutomate,handle((request,response)=>{
+        const body=requestBody(request);
+        const result=store().automation.confirm({...body,token:body.previewToken},auditFor(request),requestContext(request));
+        notify(request);
+        response.json({success:true,...result,message:'已啟用自動給假，本次納入 '+result.count+' 人，新增 '+result.addedLots+' 筆資格。'});
+    }));
+    server.post(root+'/automation-pause',requireSession,...canAutomate,handle((request,response)=>{
+        store().automation.pause(requestBody(request),auditFor(request));notify(request);
+        response.json({success:true,message:'已暫停自動給假，原始額度與請假明細保留。'});
     }));
     for (const [route, method, message] of [
         ['policy', 'savePolicy', '特休制度版本已儲存。'],
@@ -116,6 +164,7 @@ function attachAnnualLeaveRoutes(server, { db, requireSession, hasPermission, au
         server.post(`${root}/${route}`, requireSession, permit('policyManage', true), handle((request, response) => {
             const body = requestBody(request);
             const result = store()[method](body, (entry) => auditEntry(request, entry));
+            if (method === 'saveService' && !result.reviewRequired) store().automation.tick();
             notify(request);
             response.json({ success: true, ...(result || {}), message: result?.reviewRequired
                 ? '已記錄待核對，未套用新版本，後續給假已封鎖。' : message });

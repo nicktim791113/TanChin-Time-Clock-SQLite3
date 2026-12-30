@@ -13,6 +13,7 @@ const { createReviewSupervisorStore } = require('./review-supervisors');
 const { createReviewDepartmentStore } = require('./review-departments');
 const { createLeaveEntitlementStore } = require('./leave-entitlements');
 const { createAnnualLeaveStore } = require('./annual-leave-store');
+const { recordRosterDepartureGuards } = require('./annual-leave-employment');
 const { createApprovedCorrectionStore } = require('./approved-request-corrections');
 const { createApprovedRequestVoidStore } = require('./approved-request-voids');
 const { createApprovedChangeStore } = require('./approved-change-requests');
@@ -585,6 +586,7 @@ function init(dbFilePath) {
   salaryAdvances = createSalaryAdvanceStore(db, (entry) => addAuditLog(entry), { removedAt: reviewWorkflow.removedAt });
   deviceRecovery = createDeviceRecoveryStore(db, (entry) => addAuditLog(entry));
   notifications = require('./notifications').createNotificationStore(db, module.exports);
+  annualLeave.automation?.tick?.();
 }
 
 function close() {
@@ -769,6 +771,7 @@ const saveEmployees = (employees) => {
         )
     `);
     db.transaction(() => {
+        annualLeave?.assertRoster(employees);
         const removedIds = all('SELECT id FROM employees').map((row) => row.id).filter((id) => !employees.some((e) => String(e.id ?? '').trim() === id));
         annualLeave?.removeEmployees(removedIds);
         leaveEntitlements?.removeEmployees(removedIds);
@@ -781,6 +784,7 @@ const saveEmployees = (employees) => {
         dashboardMetrics?.removeEmployees(removedIds);
         employeeBrowserSettings?.removeEmployees(removedIds);
         notifications?.removeEmployees(removedIds);
+        recordRosterDepartureGuards(db, employees);
         run('DELETE FROM employees');
         for (const emp of employees) insert.run(normalizeEmployeeForStorage(emp));
         run('DELETE FROM web_credentials WHERE employee_id NOT IN (SELECT id FROM employees)');
@@ -788,6 +792,7 @@ const saveEmployees = (employees) => {
         run('DELETE FROM employee_review_supervisors WHERE employee_id NOT IN (SELECT id FROM employees) OR supervisor_id <> \'\' AND supervisor_id NOT IN (SELECT id FROM employees)');
         run('DELETE FROM browser_punch_permissions WHERE employee_id NOT IN (SELECT id FROM employees)');
         run("DELETE FROM workspace_nav_order WHERE scope = 'personal' AND employee_id NOT IN (SELECT id FROM employees)");
+        annualLeave?.automation?.tick?.();
     })();
 };
 const loadEmployees = () => all('SELECT * FROM employees ORDER BY id');

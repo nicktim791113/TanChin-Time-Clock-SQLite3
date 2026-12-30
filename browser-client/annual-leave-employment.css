@@ -1,0 +1,35 @@
+.al-employment .al-details {
+    margin: 1rem 0;
+    padding: 0.8rem;
+    border: 1px solid var(--border-color, #ccd5df);
+    border-radius: 8px;
+}
+.al-employment summary {
+    cursor: pointer;
+    font-weight: 600;
+    padding: 0.3rem;
+}
+.al-excluded-row {
+    display: grid;
+    grid-template-columns: 1fr 1fr 1.5fr auto;
+    gap: 0.7rem;
+    align-items: end;
+    margin: 0.7rem 0;
+}
+.al-employment .al-check {
+    margin: 1rem 0;
+    line-height: 1.6;
+}
+.al-employment .al-table td {
+    white-space: normal;
+}
+@media (max-width: 680px) {
+    .al-excluded-row {
+        grid-template-columns: 1fr;
+        padding-bottom: 1rem;
+        border-bottom: 1px solid #ccd5df;
+    }
+    .al-employment .al-actions button {
+        width: 100%;
+    }
+}

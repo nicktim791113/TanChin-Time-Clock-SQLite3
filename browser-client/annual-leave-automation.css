@@ -1,0 +1,105 @@
+.ala,
+.ala-direct {
+    color: #203751;
+    line-height: 1.65;
+}
+.ala {
+    display: grid;
+    gap: 16px;
+    min-width: 0;
+}
+.ala-title,
+.ala-direct {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 12px;
+}
+.ala-title h4 {
+    font-size: 18px;
+    margin: 0;
+}
+.ala-title p,
+.ala p {
+    margin: 0;
+    color: #485e74;
+}
+.ala-tip,
+.ala-direct {
+    border-left: 4px solid #08796e;
+    background: #f0faf8;
+    padding: 14px 18px;
+    border-radius: 6px;
+}
+.ala-direct {
+    margin-bottom: 14px;
+}
+.ala-grid {
+    display: grid;
+    grid-template-columns: minmax(160px, 1fr) minmax(210px, 2fr) minmax(140px, 1fr);
+    gap: 14px;
+}
+.ala form {
+    display: grid;
+    gap: 14px;
+    justify-items: stretch;
+}
+.ala form button {
+    justify-self: start;
+}
+.ala summary {
+    cursor: pointer;
+    color: #165c76;
+    font-weight: 650;
+}
+.ala-exclude {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(165px, 1fr));
+    max-height: 220px;
+    overflow: auto;
+    gap: 8px;
+    padding-block: 10px;
+}
+.ala-exclude input {
+    width: auto;
+}
+.ala .al-table-wrap {
+    max-height: 50vh;
+    overflow: auto;
+}
+.ala .al-table th {
+    position: sticky;
+    top: 0;
+    background: #edf3f8;
+    z-index: 1;
+}
+.ala-ok {
+    color: #036a54;
+}
+.ala-review {
+    color: #8a4c06;
+}
+.ala form[data-ala-confirm] {
+    padding: 16px;
+    border: 1px solid #ccdae8;
+    background: white;
+    border-radius: 10px;
+}
+@media (max-width: 760px) {
+    .ala-grid {
+        grid-template-columns: minmax(0, 1fr);
+    }
+    .ala form button {
+        width: 100%;
+        white-space: normal;
+    }
+    .ala .al-table-wrap {
+        max-width: 100%;
+    }
+}
+@media print {
+    .ala-direct {
+        display: none !important;
+    }
+}
