@@ -1,5 +1,4 @@
-.ala,
-.ala-direct {
+.ala {
     color: #203751;
     line-height: 1.65;
 }
@@ -8,8 +7,7 @@
     gap: 16px;
     min-width: 0;
 }
-.ala-title,
-.ala-direct {
+.ala-title {
     display: flex;
     justify-content: space-between;
     align-items: center;
@@ -25,15 +23,11 @@
     margin: 0;
     color: #485e74;
 }
-.ala-tip,
-.ala-direct {
+.ala-tip {
     border-left: 4px solid #08796e;
     background: #f0faf8;
     padding: 14px 18px;
     border-radius: 6px;
-}
-.ala-direct {
-    margin-bottom: 14px;
 }
 .ala-grid {
     display: grid;
@@ -96,11 +90,6 @@
     }
     .ala .al-table-wrap {
         max-width: 100%;
-    }
-}
-@media print {
-    .ala-direct {
-        display: none !important;
     }
 }
 .ala-status { font-weight: 650; }

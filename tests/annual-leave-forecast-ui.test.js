@@ -163,7 +163,8 @@ test('forecast is a visible separate entry; opening automatically queries only a
     assert.match(u.html(), /2027-06-01/);
     assert.match(u.html(), /完整權利/);
     assert.match(u.html(), /79\/12/);
-    assert.match(u.html(), /98\/3/);
+    assert.doesNotMatch(u.html(), /<details>|98\/3/);
+    assert.match(u.run('alForecastDetailContent(alfState.data.rows[0],2027)'), /98\/3/);
     assert.match(u.html(), /&lt;合成員工&gt;/);
     assert.doesNotMatch(u.html(), /<合成員工>/);
     await u.action('back');
@@ -189,11 +190,15 @@ test('all employees keep one summary row; missing values remain unknown and exac
     await u.open();
     assert.match(u.html(), /全員 2 人/);
     assert.equal((u.html().match(/data-label="員工"/g) || []).length, 2);
-    assert.equal((u.html().match(/<summary aria-label=/g) || []).length, 2);
+    assert.equal((u.html().match(/data-alf-row="/g) || []).length, 2);
+    assert.equal((u.html().match(/aria-haspopup="dialog"/g) || []).length, 2);
+    assert.doesNotMatch(u.html(), /<summary|<details/);
+    const detail = u.run('alForecastDetailContent(alfState.data.rows[1],2027)');
+    assert.match(detail, /缺年資資料.*沒有可列出的資格來源/s);
     assert.match(u.html(), /— 天/);
     assert.match(u.html(), /缺年資資料/);
-    assert.match(u.html(), /本年配置原值（未進位）/);
-    assert.match(u.html(), /本年取得完整權利（不含前年度取得）/);
+    assert.match(detail, /本年配置原值（未進位）/);
+    assert.match(detail, /本年取得完整權利（不含前年度取得）/);
 });
 
 test('switching years rejects late responses and removes old-year export data during loading', async () => {

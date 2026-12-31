@@ -110,8 +110,8 @@
     function renderDeviceResults(groups, limit = deviceLimit()) {
         const rows = groups.filter((group) => matches(group, 'devices'));
         return `<p class="helper-text" role="status">顯示 ${rows.length} / ${groups.length} 人 · 篩選結果共 ${rows.reduce((sum, group) => sum + group.devices.length, 0)} 台裝置</p>
-            ${rows.length ? `<div class="data-table-wrap directory-table-wrap"><table class="data-table directory-table"><thead><tr><th>人員</th><th>部門</th><th>綁定狀態</th><th>最近登入</th><th>操作</th></tr></thead><tbody>
-            ${rows.map((group) => `<tr><td>${employeeCell(group)}</td><td>${esc(group.department || '未指定')}</td><td>${deviceCountBadges(group.devices.length, limit)}</td><td>${esc(formatTime(group.latestAt))}</td><td>${group.devices.length ? `<button class="mini-btn" type="button" data-directory-action="devices" data-employee-id="${esc(group.employeeId)}">檢視裝置</button>` : '<span class="directory-muted">無可解除裝置</span>'}</td></tr>`).join('')}</tbody></table></div>` : renderEmptyState('沒有符合篩選條件的人員。')}`;
+            ${rows.length ? `<div class="data-table-wrap directory-table-wrap directory-wide" tabindex="0" role="region" aria-label="裝置綁定清單"><table data-column-layout="fluid" class="data-table directory-table directory-bindings"><thead><tr><th>人員</th><th>部門</th><th>綁定狀態</th><th>最近登入</th><th>操作</th></tr></thead><tbody>
+            ${rows.map((group) => `<tr><td data-label="人員">${employeeCell(group)}</td><td data-label="部門">${esc(group.department || '未指定')}</td><td data-label="綁定狀態">${deviceCountBadges(group.devices.length, limit)}</td><td data-label="最近登入">${esc(formatTime(group.latestAt))}</td><td data-label="操作">${group.devices.length ? `<button class="mini-btn" type="button" data-directory-action="devices" data-employee-id="${esc(group.employeeId)}">檢視裝置</button>` : '<span class="directory-muted">無可解除裝置</span>'}</td></tr>`).join('')}</tbody></table></div>` : renderEmptyState('沒有符合篩選條件的人員。')}`;
     }
 
     function renderRemoteResults(groups) {
@@ -212,7 +212,7 @@
 
     function renderManual(records = []) {
         return `<section class="directory-manual-history" aria-label="最近 50 筆手動補登紀錄"><div class="list-toolbar"><div><h3>最近 50 筆手動補登紀錄</h3><p class="helper-text">僅顯示來源為手動補登的紀錄，依打卡時間由新到舊排序；較早資料可至考勤報表查詢。</p></div>${renderBadge(`${records.length} 筆`)}</div>
-        ${records.length ? `<div class="data-table-wrap directory-table-wrap"><table class="data-table directory-table"><thead><tr><th>人員</th><th>部門</th><th>打卡時間</th><th>班別</th><th>類型</th><th>考勤狀態</th></tr></thead><tbody>${records.map((record) => `<tr><td>${esc(record.employeeId)} / ${esc(record.employeeName)}</td><td>${esc(record.department || '未指定')}</td><td>${esc(record.dateText)} ${esc(record.timeText)}</td><td>${esc(record.shift || '手動補登')}</td><td>${esc(record.typeText)}</td><td>${esc(record.attendanceStatusText || record.status)}</td></tr>`).join('')}</tbody></table></div>` : renderEmptyState('尚無手動補登紀錄。')}</section>`;
+        ${records.length ? `<div class="data-table-wrap directory-table-wrap directory-wide" tabindex="0" role="region" aria-label="手動補登紀錄"><table data-column-layout="fluid" class="data-table directory-table directory-punches"><thead><tr><th>人員</th><th>部門</th><th>打卡時間</th><th>班別</th><th>類型</th><th>考勤狀態</th></tr></thead><tbody>${records.map((record) => `<tr><td data-label="人員">${esc(record.employeeId)} / ${esc(record.employeeName)}</td><td data-label="部門">${esc(record.department || '未指定')}</td><td data-label="打卡時間">${esc(record.dateText)} ${esc(record.timeText)}</td><td data-label="班別">${esc(record.shift || '手動補登')}</td><td data-label="類型">${esc(record.typeText)}</td><td data-label="考勤狀態">${esc(record.attendanceStatusText || record.status)}</td></tr>`).join('')}</tbody></table></div>` : renderEmptyState('尚無手動補登紀錄。')}</section>`;
     }
 
     function openDialog(title, body) {

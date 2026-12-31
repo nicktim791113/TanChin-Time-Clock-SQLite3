@@ -457,12 +457,65 @@ function alForecastSources(row) {
     const sources = row.sources || [];
     return `<dl class="alf-facts">${alForecastPair('全年制度預估（含適用進位）', row.annual)}${alForecastPair('本年配置原值（未進位）', row.allocated)}${alForecastPair('本年取得完整權利（不含前年度取得）・依年末法定資格，預給未實得不算', row.earned)}</dl><p>${alrEsc(row.basis || '依適用制度與本次任職段試算')}<br>制度：${alrEsc(row.policyLabel || '尚待核對')}<br>到職：${alrEsc(row.hireDate || '—')} ／ 年資起算：${alrEsc(row.serviceDate || '—')} ／ 離職：${alrEsc(row.leaveDate || '未設定')}</p>${sources.length ? `<div class="alr-scroll alf-source-scroll"><table class="alf-source-table"><thead><tr><th>可用／預給日</th><th>法定資格日／來源（所選年末狀態）</th><th>每次完整權利</th><th>配置到本年度原值（新制整筆）</th></tr></thead><tbody>${sources.map((source) => `<tr><td>${alrEsc(source.availableFrom || source.acquisitionDate)}<small>${alrEsc(alrAdvanceSourceLabel(source))}</small></td><td>${alrEsc(source.acquisitionDate)}<small>${alrEsc(alrSource(source.eventKey))}${source.prior ? '・前年度來源' : '・本年度資格'}${source.status === 'ineligible_after_leave' ? '・離職前未成就' : ''}</small><small>年末法定：${alrEsc(alrStatus(source.status) || '尚待核對')}／${source.posted === true ? '真實已入帳' : source.posted === false ? '未入帳預估' : '入帳狀態待核對'}</small><small>${alrEsc(source.policyLabel || row.policyLabel || '')}</small></td><td>${alrEsc(alrExact(source.full?.days))} 天<small>${alrEsc(alrExact(source.full?.hours))} 小時</small></td><td>${alrEsc(alrExact(source.allocated?.days))} 天<small>${alrEsc(alrExact(source.allocated?.hours))} 小時</small></td></tr>`).join('')}</tbody></table></div>` : '<p>沒有可列出的資格來源；請查看提醒，空白不視為 0。</p>'}`;
 }
+function alForecastDates(row, advance) {
+    return (row.sources || []).map((source) => {
+        const day = alrEsc(source.acquisitionDate || '—');
+        const tier = alrEsc(alrSource(source.eventKey)) + (source.prior ? '・前年度取得，分攤到本年' : '');
+        return advance
+            ? `<div class="alf-date"><span><b>可用</b> ${alrEsc(source.availableFrom || source.acquisitionDate || '—')}<small>${alrEsc(alrAdvanceSourceLabel(source))}</small></span><span><b>法定資格</b> ${day}<small>${tier}</small></span></div>`
+            : `<div class="alf-date"><time>${day}</time><span>${tier}</span></div>`;
+    }).join('') || '—';
+}
+function alForecastWarnings(row) {
+    return (row.warnings || []).length
+        ? `<div class="alr-warning" role="note">${row.warnings.map(alrEsc).join('　')}</div>` : '';
+}
 function alForecastBody(data) {
-    if (!alrDataHasAdvance(data)) {
-        return `<p class="alf-count">${alrEsc(data.year)} 年・全員 ${data.rows.length} 人・依 ${alrEsc(data.today)} 的名冊及制度預估</p>${data.rows.length ? `<div class="alr-scroll alf-summary"><table><thead><tr><th>工號／姓名</th><th>取得日</th><th>全年預估天數</th><th>全年預估小時</th><th>逐筆來源與原值</th></tr></thead><tbody>${data.rows.map((row, i) => `<tr><td data-label="員工"><strong>${alrEsc(row.employeeId)} ${alrEsc(row.name)}</strong><small>${alrEsc(row.department || '未分部門')}</small></td><td data-label="取得日">${(row.sources || []).map((source) => `<span class="alf-date">${alrEsc(source.acquisitionDate)}<small>${alrEsc(alrSource(source.eventKey))}${source.prior ? '・前年度取得，分攤到本年' : ''}</small></span>`).join('') || '—'}</td><td data-label="全年預估天數" class="alf-total" title="${alrEsc(alrExact(row.annual?.days))}">${alrEsc(alrValue(row.annual?.days))} 天</td><td data-label="全年預估小時" class="alf-total" title="${alrEsc(alrExact(row.annual?.hours))}">${alrEsc(alrValue(row.annual?.hours))} 小時</td><td class="alf-expand"><details><summary aria-label="展開第 ${i + 1} 位員工的預估來源">查看完整／年度分攤</summary>${alForecastSources(row)}</details>${(row.warnings || []).length ? `<div class="alr-warning" role="note">${row.warnings.map(alrEsc).join('<br>')}</div>` : ''}</td></tr>`).join('')}</tbody></table></div>` : '<p class="alr-empty">此年度沒有可列出的員工。</p>'}`;
+    const advance = alrDataHasAdvance(data);
+    const note = advance ? '<p class="alr-advance-note">可用／預給日與法定資格日分開；全年預估含未來資格，不能與實得相加。新制整筆配置，未休年底僅待結算工資；離職前未成就不計實得。</p>' : '';
+    const count = `<p class="alf-count">${alrEsc(data.year)} 年・全員 ${data.rows.length} 人・依 ${alrEsc(data.today)} 的名冊及制度預估</p>`;
+    if (!data.rows.length) return note + count + '<p class="alr-empty">此年度沒有可列出的員工。</p>';
+    const dates = advance ? '可用／預給日與法定資格日' : '取得日與年資';
+    return note + count + `<div class="alr-scroll alf-summary"><table>
+        <thead><tr><th>工號／姓名</th><th>${dates}</th><th>全年預估天數</th><th>全年預估小時</th><th>依據與提醒</th><th>明細</th></tr></thead>
+        <tbody>${data.rows.map((row, i) => `<tr data-alf-row="${i}">
+            <td data-label="員工"><strong>${alrEsc(row.employeeId)} ${alrEsc(row.name)}</strong><small>${alrEsc(row.department || '未分部門')}</small></td>
+            <td data-label="${dates}">${alForecastDates(row, advance)}</td>
+            <td data-label="全年預估天數" class="alf-total" title="${alrEsc(alrExact(row.annual?.days))}">${alrEsc(alrValue(row.annual?.days))} 天</td>
+            <td data-label="全年預估小時" class="alf-total" title="${alrEsc(alrExact(row.annual?.hours))}">${alrEsc(alrValue(row.annual?.hours))} 小時</td>
+            <td class="alf-note">${alForecastWarnings(row) || '—'}</td>
+            <td class="alf-view"><button type="button" data-alf-action="detail" aria-haspopup="dialog" aria-label="查看 ${alrEsc(row.employeeId)} ${alrEsc(row.name)} 年度分攤">年度分攤</button></td>
+        </tr>`).join('')}</tbody></table></div>
+        <dialog class="alf-dialog" aria-modal="true" aria-labelledby="alf-detail-title"></dialog>`;
+}
+function alForecastDetailContent(row, year) {
+    return `<header><div><span>全年特休預估 · ${alrEsc(year)} 年</span>
+        <h3 id="alf-detail-title">${alrEsc(row.employeeId)} ${alrEsc(row.name)} · 年度分攤</h3>
+        <small>${alrEsc(row.department || '未分部門')}</small></div>
+        <button type="button" autofocus data-alf-action="close">關閉</button></header>
+        <div class="alf-dialog-body">${alForecastWarnings(row)}${alForecastSources(row)}</div>`;
+}
+function alForecastDetail(tr) {
+    const dialog = tr.closest('#al-report')?.querySelector('.alf-dialog');
+    const row = alfState.data?.rows[Number(tr.dataset.alfRow)];
+    if (!row || !dialog || dialog.open || !alfState.open || alfState.stale) return;
+    const trigger = tr.querySelector('button');
+    dialog.innerHTML = alForecastDetailContent(row, alfState.data.year);
+    const table = dialog.querySelector('.alf-source-table');
+    if (table) {
+        const headers = table.tHead.rows[0].cells;
+        for (const tr of table.tBodies[0].rows) {
+            for (const cell of tr.cells) cell.dataset.label = headers[cell.cellIndex].textContent;
+        }
     }
-
-    return `<p class="alr-advance-note">可用／預給日與法定資格日分開；全年預估含未來資格，不能與實得相加。新制整筆配置，未休年底僅待結算工資；離職前未成就不計實得。</p><p class="alf-count">${alrEsc(data.year)} 年・全員 ${data.rows.length} 人・依 ${alrEsc(data.today)} 的名冊及制度預估</p>${data.rows.length ? `<div class="alr-scroll alf-summary"><table><thead><tr><th>工號／姓名</th><th>可用／預給日與法定資格日</th><th>全年預估天數</th><th>全年預估小時</th><th>逐筆來源與原值</th></tr></thead><tbody>${data.rows.map((row, i) => `<tr><td data-label="員工"><strong>${alrEsc(row.employeeId)} ${alrEsc(row.name)}</strong><small>${alrEsc(row.department || '未分部門')}</small></td><td data-label="可用／法定資格日">${(row.sources || []).map((source) => `<span class="alf-date"><span class="alf-available">可用 ${alrEsc(source.availableFrom || source.acquisitionDate)}</span><small>${alrEsc(alrAdvanceSourceLabel(source))}</small><small>法定資格 ${alrEsc(source.acquisitionDate)}</small><small>${alrEsc(alrSource(source.eventKey))}${source.prior ? '・前年度取得，分攤到本年' : ''}</small></span>`).join('') || '—'}</td><td data-label="全年預估天數" class="alf-total" title="${alrEsc(alrExact(row.annual?.days))}">${alrEsc(alrValue(row.annual?.days))} 天</td><td data-label="全年預估小時" class="alf-total" title="${alrEsc(alrExact(row.annual?.hours))}">${alrEsc(alrValue(row.annual?.hours))} 小時</td><td class="alf-expand"><details><summary aria-label="展開第 ${i + 1} 位員工的預估來源">查看可用日／法定資格／年度配置</summary>${alForecastSources(row)}</details>${(row.warnings || []).length ? `<div class="alr-warning" role="note">${row.warnings.map(alrEsc).join('<br>')}</div>` : ''}</td></tr>`).join('')}</tbody></table></div>` : '<p class="alr-empty">此年度沒有可列出的員工。</p>'}`;
+    dialog.onclick = (event) => {
+        if (event.target === dialog || event.target.closest('[data-alf-action="close"]')) dialog.close();
+    };
+    dialog.onclose = () => {
+        dialog.replaceChildren();
+        if (trigger.isConnected) trigger.focus({ preventScroll: true });
+    };
+    dialog.showModal();
 }
 function alForecastView() {
     const data = alfState.data,
@@ -470,7 +523,7 @@ function alForecastView() {
     const advance = alrDataHasAdvance(data);
     const ready =
         data && !alfState.loading && !alfState.stale && !alfState.error && Number(data.year) === Number(year);
-    return `<section id="al-report" class="alr alf" data-alf-view><header><div><span class="alf-badge">預估・不入帳</span><h3>全年特休預估</h3><p>只選年度，看全員取得日與全年特休預估。這裡不會入帳，也不代表目前可用餘額。</p></div><div class="alr-actions"><button type="button" data-alf-action="back">返回正式帳總表</button><button type="button" data-alf-action="xlsx" ${ready && !alfState.exporting ? '' : 'disabled'}>${alfState.exporting ? '下載中…' : '匯出預估 Excel'}</button></div></header><div class="alf-controls"><label><span>預估年度</span><input type="number" data-alf-year min="2017" max="2100" step="1" value="${alrEsc(year)}" aria-label="預估年度"></label><button type="button" data-alf-action="refresh" ${alfState.loading ? 'disabled' : ''}>重新查詢</button></div><div class="alr-notes"><p>${advance ? '展開每人，可看可用／預給日、法定資格日與各次完整權利。舊制按原規則列年度分攤；元旦預給制整筆配置，不補加未入帳的舊制理論分攤。天數、小時及精確原值都會保留。' : '展開每人，可看各次完整權利與分攤到本年度的份額，也包含前年度取得的來源。天數、小時及精確原值都會保留。'}</p><p>一般全時依名冊暫估，缺少必要資料才會顯示「—」，不當成 0。年度預估含適用進位，年度分攤原值未進位。查詢與下載不會給假或修改帳務。</p></div>${alfState.stale ? '<p class="alr-error" role="status">名冊或制度資料已異動，請重新查詢後下載。</p>' : ''}${alfState.error ? `<p class="alr-error" role="alert">${alrEsc(alfState.error)}</p>` : ''}${alfState.loading ? '<p class="alr-empty" role="status" aria-live="polite">正在查詢全年特休預估…</p>' : ready ? alForecastBody(data) : '<p class="alr-empty">選擇有效年度即可自動查詢；查詢失敗可按重新查詢。</p>'}</section>`;
+    return `<section id="al-report" class="alr alf" data-alf-view><header><div><span class="alf-badge">預估・不入帳</span><h3>全年特休預估</h3><p>只選年度，看全員取得日與全年特休預估。這裡不會入帳，也不代表目前可用餘額。</p></div><div class="alr-actions"><button type="button" data-alf-action="back">返回正式帳總表</button><button type="button" data-alf-action="xlsx" ${ready && !alfState.exporting ? '' : 'disabled'}>${alfState.exporting ? '下載中…' : '匯出預估 Excel'}</button></div></header><div class="alf-controls"><label><span>預估年度</span><input type="number" data-alf-year min="2017" max="2100" step="1" value="${alrEsc(year)}" aria-label="預估年度"></label><button type="button" data-alf-action="refresh" ${alfState.loading ? 'disabled' : ''}>重新查詢</button></div><div class="alr-notes"><p>${advance ? '點選員工整列，查看可用／預給日、法定資格日與各次完整權利。舊制按原規則列年度分攤；元旦預給制整筆配置，不補加未入帳的舊制理論分攤。天數、小時及精確原值都會保留。' : '點選員工整列，查看各次完整權利與分攤到本年度的份額，也包含前年度取得的來源。天數、小時及精確原值都會保留。'}</p><p>一般全時依名冊暫估，缺少必要資料才會顯示「—」，不當成 0。年度預估含適用進位，年度分攤原值未進位。查詢與下載不會給假或修改帳務。</p></div>${alfState.stale ? '<p class="alr-error" role="status">名冊或制度資料已異動，請重新查詢後下載。</p>' : ''}${alfState.error ? `<p class="alr-error" role="alert">${alrEsc(alfState.error)}</p>` : ''}${alfState.loading ? '<p class="alr-empty" role="status" aria-live="polite">正在查詢全年特休預估…</p>' : ready ? alForecastBody(data) : '<p class="alr-empty">選擇有效年度即可自動查詢；查詢失敗可按重新查詢。</p>'}</section>`;
 }
 function alForecastCurrent(identity, token, sequence, year) {
     return (
@@ -578,6 +631,13 @@ async function alForecastExport() {
     }
 }
 document.addEventListener('click', async (event) => {
+    const tr = event.target.closest('#al-report [data-alf-row]');
+    if (tr) {
+        alrGuard();
+        alForecastGuard();
+        if (event.target.closest('button') || !window.getSelection?.()?.toString()) alForecastDetail(tr);
+        return;
+    }
     const button = event.target.closest('[data-alf-action]');
     if (!button) return;
     const action = button.dataset.alfAction;

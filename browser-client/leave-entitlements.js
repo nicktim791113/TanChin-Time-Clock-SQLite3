@@ -20,8 +20,7 @@ function leTypeContext(type) {
         <p>假別申請單位：${unit}。額度統一以小時計算；下方天數按各員工已保存的每日工時換算。</p>
         ${leIsAnnualType(type) ? '<p>這裡用於人工記帳。全公司年資試算、自動給假、例外核對、重新入職與結算請進入「年資特休制度」。已建帳者請勿再填人工額度。</p>'
         : '<p>記帳年度用於彙整額度，不代表此假別適用特休年資或年度結轉制度；額度與可請期間請依適用規定設定。</p>'}
-        ${!type.deducts_balance && !type.deductsBalance ? '<p>此假別未勾選「扣額度」；若另行設定個人額度，仍會追蹤該筆額度的使用與預占。</p>' : ''}
-        ${leIsAnnualType(type) && typeof alCanOpen === 'function' && alCanOpen() ? '<div class="al-entry"><button type="button" class="primary-btn" data-al-action="open">年資特休制度</button><span>制度、年資核對、給假與結算</span></div>' : ''}</section>`;
+        ${!type.deducts_balance && !type.deductsBalance ? '<p>此假別未勾選「扣額度」；若另行設定個人額度，仍會追蹤該筆額度的使用與預占。</p>' : ''}</section>`;
 }
 const leUsableHours = (row) => row.usableHours ?? row.availableHours;
 const leUsableDays = (row) => row.usableDays ?? row.availableDays;
@@ -59,6 +58,7 @@ function renderLeaveEntitlementWorkspace() {
     const data = leState.data, manage = leCanManage(), type = leSelectedTypeInfo(data), annual = leIsAnnualType(type);
     return `<section id="leave-entitlement-workspace" class="le-workspace" aria-label="假別額度">
         <div class="list-toolbar"><h3>假別額度</h3><button class="outline-btn" type="button" data-action="le-refresh" ${leState.busy ? 'disabled' : ''}>重新整理</button></div>
+        ${typeof alCanOpen === 'function' && alCanOpen() ? '<div class="al-entry"><button type="button" class="primary-btn" data-al-action="open">年資特休制度</button><span>年度特休總表、全年預估及依權限開放的給假與結算</span></div>' : ''}
         <div class="inline-message le-message" aria-live="polite">${leEscape(leState.error)}</div>
         ${!data ? '<p role="status">讀取額度資料中…</p>' : `
         <div class="le-controls">${leField('額度記帳年度', 'year', 'number', leState.year, 'min="2000" max="2100" data-le-year')}

@@ -8,6 +8,43 @@ function leaveAuditFilters() {
 function leaveAuditOptions(rows, selected, value = 'id', label = 'label') {
     return rows.map((row) => `<option value="${escapeHtml(row[value] || '')}" ${row[value] === selected ? 'selected' : ''}>${escapeHtml(row[label] || '')}</option>`).join('');
 }
+const leaveAuditSizes = [10, 20, 30, 50];
+let leaveAuditSize = 20;
+try {
+    const saved = Number(localStorage.getItem('leave.audit.visibleRows'));
+    if (leaveAuditSizes.includes(saved)) leaveAuditSize = saved;
+} catch { /* Keep the session default when browser storage is unavailable. */ }
+let leaveAuditObserver;
+function setupLeaveAuditSize() {
+    leaveAuditObserver?.disconnect();
+    const root = document.getElementById('leave-audit-view');
+    const select = root?.querySelector('[data-leave-audit-rows]');
+    const wrap = root?.querySelector('.leave-audit-scroll');
+    const table = wrap?.querySelector('table');
+    if (!table || !select) return;
+    // Measure real rows, including wrapped explanations, on each layout change.
+    const resize = () => {
+        const rows = table.tBodies[0].rows;
+        const end = rows[leaveAuditSize - 1];
+        if (!end || !table.offsetWidth || rows.length <= leaveAuditSize) {
+            wrap.style.maxHeight = '';
+            return;
+        }
+        const height = end.getBoundingClientRect().bottom - table.getBoundingClientRect().top;
+        wrap.style.maxHeight = Math.ceil(height + wrap.offsetHeight - wrap.clientHeight) + 'px';
+    };
+    select.onchange = () => {
+        if (!leaveAuditSizes.includes(Number(select.value))) return;
+        leaveAuditSize = Number(select.value);
+        try { localStorage.setItem('leave.audit.visibleRows', String(leaveAuditSize)); } catch { /* Session only. */ }
+        resize();
+    };
+    resize();
+    if (typeof ResizeObserver !== 'undefined') {
+        leaveAuditObserver = new ResizeObserver(resize);
+        leaveAuditObserver.observe(table);
+    }
+}
 const previousLeaveAuditRows = renderLeaveAuditAlertRows;
 renderLeaveAuditAlertRows = function renderMonthlyLeaveAuditRows(fallback = []) {
     const data = leaveAuditView.data || state.dashboard?.datasets?.leave?.audit;
@@ -24,7 +61,10 @@ renderLeaveAuditAlertRows = function renderMonthlyLeaveAuditRows(fallback = []) 
             </div>
             <div class="form-toolbar dense-toolbar"><button class="primary-btn" type="submit" ${leaveAuditView.loading ? 'disabled' : ''}>${leaveAuditView.loading ? '查詢中…' : '查詢'}</button><button class="outline-btn" type="button" data-action="leave-audit-reset" ${leaveAuditView.loading ? 'disabled' : ''}>回到本月</button></div>
         </form>
-        <p class="helper-text" role="status">${escapeHtml(data?.filters?.month || filters.month)} · 共 ${data?.totalCount ?? fallback.length} 筆。打卡警示依打卡月份歸屬；無打卡警示依請假日期歸屬。匯出會使用已查詢的篩選條件。</p>
+        <div class="leave-audit-tools">
+        <label>顯示筆數 <select data-leave-audit-rows>${leaveAuditSizes.map(n => `<option value="${n}" ${n === leaveAuditSize ? 'selected' : ''}>${n} 筆</option>`).join('')}</select></label>
+        <p class="helper-text" role="status">${escapeHtml(data?.filters?.month || filters.month)} · 共 ${data?.totalCount ?? fallback.length} 筆。打卡警示依打卡月份歸屬；無打卡警示依請假日期歸屬。超出筆數可在表內捲動，匯出包含全部符合條件的資料。</p>
+        </div>
         ${previousLeaveAuditRows(data?.records || fallback)}
     </section>`;
 };
@@ -63,6 +103,7 @@ renderDashboard = function renderDashboardWithLeaveAudit(dashboard) {
 const previousLeaveAuditPostRender = postRenderSetup;
 postRenderSetup = function postRenderWithLeaveAudit() {
     previousLeaveAuditPostRender();
+    setupLeaveAuditSize();
     if (document.getElementById('leave-audit-view') && leaveAuditView.refresh && !leaveAuditView.loading) {
         leaveAuditView.refresh = false;
         queryLeaveAudit(leaveAuditFilters()).catch((error) => setMessage(ui.dashboardMessage, error.message, 'error'));

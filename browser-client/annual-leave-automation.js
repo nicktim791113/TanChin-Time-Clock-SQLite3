@@ -1,13 +1,4 @@
 /* Enrollment is a separate, explicit decision. No writes on navigation. */
-function renderAnnualReportPanel() {
-    const canStart =
-        !state.dashboard?.impersonation?.active &&
-        hasCurrentAdminPermission('admin.leave.entitlements.grant') &&
-        hasCurrentAdminPermission('admin.leave.entitlements.policy.manage');
-    return `<section class="al-workspace" data-al-direct>
-        ${canStart ? '<div class="ala-direct"><span>首次使用可先預覽全公司，確認後才會入帳。</span><button type="button" class="outline-btn" data-ala-open>自動給假設定</button></div>' : ''}
-        ${alReportView()}</section>`;
-}
 function alAutomationCashout(policy, preview, cfg) {
     if (!alIsAdvance(preview?.config || policy)) return false;
     if (preview) return preview.priorCashout === true || preview.config?.priorCashout === true;
@@ -182,14 +173,6 @@ async function alAutomationAction(action, form) {
     }
 }
 document.addEventListener('click', (event) => {
-    if (event.target.closest('[data-ala-open]')) {
-        alState.open = true;
-        alState.tab = 'automation';
-        alState.data = null;
-        activateWorkspaceSubsection('admin', 'leave', 'balances');
-        renderDashboard(state.dashboard);
-        return;
-    }
     const button = event.target.closest('[data-ala-action]');
     if (button) alAutomationAction(button.dataset.alaAction).catch((e) => alMessage(e.message));
 });

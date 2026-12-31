@@ -75,6 +75,32 @@
     width: max(100%, var(--employee-table-width));
     min-width: var(--employee-table-width);
 }
+/* Fill the panel with these two lists only. The status column takes any spare width. */
+.directory-wide, .directory-wide .directory-table { width: 100%; }
+.directory-wide .directory-table { table-layout: fixed; min-width: 735px; }
+.directory-wide .directory-table :is(th, td) { max-width: none; overflow-wrap: anywhere; }
+.directory-bindings th:first-child { width: 17%; }
+.directory-bindings th:nth-child(2) { width: 16%; }
+.directory-bindings th:nth-child(4) { width: 21%; }
+.directory-wide .directory-bindings :is(td, th):last-child { width: 7rem; text-align: center; }
+.directory-punches th:nth-child(1) { width: 21%; }
+.directory-punches th:nth-child(2) { width: 19%; }
+.directory-punches th:nth-child(3) { width: 24%; }
+.directory-punches th:nth-child(5) { width: 10%; }
+.directory-wide .directory-table td:nth-child(3) { font-variant-numeric: tabular-nums; }
+
+@media (max-width: 800px) {
+    .directory-wide .directory-table, .directory-wide .directory-table tbody { display: block; min-width: 0; }
+    .directory-wide .directory-table thead { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
+    .directory-wide .directory-table tr { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); padding: 6px; border-bottom: 2px solid #dce6ef; }
+    .directory-wide .directory-table td { border: 0; padding: 5px; min-width: 0; }
+    .directory-wide .directory-table td::before { content: attr(data-label); display: block; color: #526581; font-size: 12px; }
+    .directory-wide .directory-bindings td:nth-child(3), .directory-wide .directory-punches td:nth-child(3) { grid-column: 1/-1; }
+    .directory-wide .directory-bindings td:last-child { width: auto; text-align: right; }
+    .directory-wide .directory-bindings td:last-child::before { content: none; }
+    .directory-wide .directory-bindings .mini-btn { min-height: 40px; }
+}
+
 /* Restore the complete roster typography to the pre-v1.39.1 scale; retain wrapping and horizontal scrolling. */
 .employee-roster-card { font-size: 1rem; }
 .employee-roster-card .sub-kicker { font-size: .75rem; }

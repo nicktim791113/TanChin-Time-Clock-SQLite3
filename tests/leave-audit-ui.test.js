@@ -43,3 +43,25 @@ test('audit queries retain applied filters for exports and ignore responses from
     assert.equal(ui.run('leaveAuditView.data'), null);
     assert.equal(ui.state.dashboard.role, 'employee');
 });
+
+test('audit height follows actual wrapped rows without limiting the query or changing filters', () => {
+    const ui = loadUi();
+    const saved = {}, select = { value: '10' }, wrap = {
+        offsetHeight: 410, clientHeight: 408, style: {},
+        querySelector: () => ({ offsetWidth: 945, getBoundingClientRect: () => ({ top: 200 }),
+            tBodies: [{rows: Array.from({length: 52}, (_, i) => ({getBoundingClientRect: () => ({bottom: 237 + 42 * (i + 1) + (i > 12 ? 27 : 0)})}))}] })
+    };
+    ui.context.localStorage = { setItem: (k,v) => saved[k] = v };
+    ui.context.document.getElementById = () => ({querySelector: s => s === '[data-leave-audit-rows]' ? select : wrap});
+    const html = ui.run('renderLeaveAuditAlertRows()');
+    assert.match(html, /value="20" selected>20 筆/);
+    assert.doesNotMatch(html, /name="[^"]*rows/i);
+    ui.run('setupLeaveAuditSize()');
+    assert.equal(wrap.style.maxHeight, '906px');
+    select.onchange();
+    assert.equal(wrap.style.maxHeight, '459px');
+    assert.equal(saved['leave.audit.visibleRows'], '10');
+    select.value='999'; select.onchange();
+    assert.equal(wrap.style.maxHeight,'459px');
+    assert.equal(ui.requests.length,0);
+});

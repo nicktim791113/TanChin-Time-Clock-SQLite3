@@ -77,7 +77,7 @@ function alRenderService() {
         readonly = frozen ? ' readonly' : '';
     const cutover = d.cutoverDate || alState.data?.today || alToday();
     const draft = { ...d, serviceDate: d.serviceDate || person.hire_date || '', cutoverDate: cutover };
-    return `<section class="al-card al-employment"><h4>年資核對</h4><p>自動給假已納入的一般員工不用逐人儲存。需另外核對時，請確認原到職日、正常工時及接管日，歷史版本會保留。</p>${
+    return `<section class="al-card al-employment"><h4>年資核對</h4><p><strong>年資例外時才用。</strong>自動給假已納入的一般員工不用逐人儲存。有留停、特殊工時或名冊日期衝突才選人處理。需另外核對時，請確認原到職日、正常工時及接管日，歷史版本會保留。</p>${
         !alCan('policyManage')
             ? alEmpty('目前權限僅供檢視。')
             : `<form data-al-form="service"><div class="al-form-grid">${alSelect('員工', 'employeeId', d.employeeId, alEmployeeOptions(), 'required data-al-service-person')}${alField('核對生效日／接管起日', 'cutoverDate', cutover, 'date', 'required' + readonly)}${frozen ? alField('新版本生效日', 'serviceEffectiveFrom', d.serviceEffectiveFrom, 'date', 'required') : alEmploymentHidden('serviceEffectiveFrom', d.serviceEffectiveFrom || cutover)}</div>${alFacts(

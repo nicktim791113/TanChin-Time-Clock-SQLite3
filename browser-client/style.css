@@ -4158,3 +4158,69 @@ body::after {
 .ot-time-shortcuts > button:hover { background: #dfedf6; }
 .ot-time-shortcuts > button:focus-visible { outline: 2px solid #176ba0; outline-offset: 2px; }
 .ot-time-shortcuts > button:disabled { opacity: .55; cursor: default; }
+
+/* Leave audit and final review own their column widths. No global fit or filter changes. */
+.leave-audit-tools, .leave-audit-tools label { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; }
+.leave-audit-tools { margin: 12px 0; }
+.leave-audit-tools label { font-weight: 600; white-space: nowrap; }
+.leave-audit-tools select { width: auto; padding: 5px 10px; }
+.leave-audit-tools p { margin: 0; flex: 1 1 18rem; }
+.leave-audit-scroll, .leave-queue {
+    width: 100%; min-width: 0; overflow: auto; scrollbar-gutter: stable;
+    border-radius: 10px; box-sizing: border-box; container-type: inline-size;
+}
+.leave-queue { max-height: 45rem; }
+:is(.leave-audit-scroll,.leave-queue) .data-table {
+    width: 100%; min-width: 0; table-layout: fixed; font-variant-numeric: tabular-nums;
+}
+:is(.leave-audit-scroll,.leave-queue) .data-table :is(th,td) {
+    padding: 6px 7px; vertical-align: middle; overflow-wrap: anywhere;
+    white-space: normal; min-width: 0; max-width: none; line-height: 1.4;
+}
+:is(.leave-audit-scroll,.leave-queue) .data-table th { position: sticky; top: 0; z-index: 3; background: #edf4fa; }
+:is(.leave-audit-scroll,.leave-queue) .data-table td.multiline-cell { white-space: pre-wrap; }
+:is(.leave-audit-scroll,.leave-queue) .badge { white-space: normal; }
+.leave-audit-scroll th:nth-child(1) { width: 13%; }
+.leave-audit-scroll th:nth-child(2) { width: 13%; }
+.leave-audit-scroll th:nth-child(3) { width: 7%; }
+.leave-audit-scroll th:nth-child(4) { width: 10.6rem; }
+.leave-audit-scroll th:nth-child(5) { width: 12.7rem; }
+.leave-queue .request-record-table td.actions:last-child { position: static; box-shadow: none; }
+.leave-queue .request-record-table th:last-child { right: auto; box-shadow: none; }
+.leave-queue th:nth-child(1) { width: 10%; }
+.leave-queue th:nth-child(2) { width: 17%; }
+.leave-queue th:nth-child(3) { width: 11.8rem; }
+.leave-queue th:nth-child(4) { width: 12%; }
+.leave-queue th:nth-child(5) { width: 14%; }
+.leave-queue th:last-child { width: 11.8rem; }
+.leave-queue .leave-range span { display: block; }
+.leave-queue :is(.ld-request-summary,.review-action-stack,.review-comment-input,.table-actions) {
+    min-width: 0; width: 100%; max-width: 100%; white-space: normal;
+}
+.leave-queue .ld-request-summary li { flex-wrap: wrap; gap: 4px; }
+.leave-queue .review-action-stack { gap: 5px; }
+.leave-queue .review-comment-input { padding: 6px 8px; }
+.leave-queue .mini-btn { padding: 6px 8px; font-size: 13px; }
+.leave-queue .table-actions { gap: 4px; flex-wrap: wrap; }
+@container (max-width: 880px) {
+    .leave-queue .data-table > thead { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
+    .leave-queue .data-table, .leave-queue .data-table > tbody { display: block; }
+    .leave-queue .data-table > tbody > tr { display: grid; grid-template-columns: 1fr 1fr; border-bottom: 2px solid #cfdeeb; }
+    .leave-queue .data-table > tbody > tr > td { display: block; min-width: 0; border: none; }
+    .leave-queue .data-table > tbody > tr > td:nth-child(n+5) { grid-column: 1/-1; }
+    .leave-queue td:nth-child(3) span { display: block; }
+    .leave-queue td:nth-child(6)::before { content: '理由　'; color: #516782; }
+    .leave-queue td:nth-child(4)::before { content: '時數　'; color: #516782; }
+    .leave-queue .table-actions .mini-btn { min-height: 40px; flex: 1; }
+}
+@container (max-width: 840px) {
+    .leave-audit-scroll .data-table > thead { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
+    .leave-audit-scroll .data-table, .leave-audit-scroll .data-table > tbody { display: block; }
+    .leave-audit-scroll .data-table > tbody > tr { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr) auto; border-bottom: 2px solid #cfdeeb; }
+    .leave-audit-scroll .data-table > tbody > tr > td { display: block; border: none; }
+    .leave-audit-scroll td:nth-child(5) { grid-column: 2/-1; }
+    .leave-audit-scroll td:last-child { grid-column: 1/-1; }
+    .leave-audit-scroll td:nth-child(4)::before, .leave-audit-scroll td:nth-child(5)::before { display: block; color: #516782; }
+    .leave-audit-scroll td:nth-child(4)::before { content: '請假區間'; }
+    .leave-audit-scroll td:nth-child(5)::before { content: '打卡'; }
+}

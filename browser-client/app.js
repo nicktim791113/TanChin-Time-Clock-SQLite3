@@ -1439,7 +1439,8 @@ function getColumnWidthLimits(table, columnIndex) {
 }
 
 function fitDataTableColumnsForTable(table) {
-    // Explicit roster geometry must not receive a second measured colgroup.
+    // Tables with their own responsive layout must not receive a measured colgroup.
+    if (table?.dataset?.columnLayout === "fluid") return;
     if (table?.dataset?.columnLayout === "uniform" || (table?.dataset?.columnLayout === "content" && table.matches?.(".employee-roster-table"))) return;
     if (!table?.rows?.length) return;
     const columnCount = Math.max(...Array.from(table.rows).map((row) => row.cells.length), 0);
@@ -9385,18 +9386,17 @@ function requestReviewSubmitterAttributes(row) {
 
 function renderEmployeeLeaveRequestRows(requests = [], { showEmployee = false, reviewMode = "", allowPaperManage = false } = {}) {
     if (!requests.length) return renderEmptyState("目前沒有請假資料。");
+    const adminReview = reviewMode === "admin" && showEmployee;
     return `
-        <div class="data-table-wrap">
-            <table class="data-table request-record-table">
+        <div class="data-table-wrap${adminReview ? ' leave-queue' : ''}" ${adminReview ? 'tabindex="0" role="region" aria-label="管理部待複核請假清單"' : ''}>
+            <table class="data-table request-record-table" ${adminReview ? 'data-column-layout="fluid"' : ''}>
                 <thead>
                     <tr>
                         ${showEmployee ? "<th>員工</th>" : ""}
                         <th>假別</th>
-                        <th>起始</th>
-                        <th>結束</th>
+                        ${adminReview ? "<th>請假起訖</th>" : "<th>起始</th><th>結束</th>"}
                         <th>時數</th>
-                        <th>狀態</th>
-                        <th>流程</th>
+                        ${adminReview ? "<th>狀態與流程</th>" : "<th>狀態</th><th>流程</th>"}
                         <th>理由</th>
                         <th>操作</th>
                     </tr>
@@ -9406,11 +9406,10 @@ function renderEmployeeLeaveRequestRows(requests = [], { showEmployee = false, r
                         <tr>
                             ${showEmployee ? `<td>${escapeHtml(`${request.employeeId || "-"} / ${request.employeeName || "-"}`)}</td>` : ""}
                             <td>${escapeHtml(request.leaveTypeName || "-")}<br><small>${escapeHtml(requestReviewSubmitterText(request))}</small>${typeof renderAnnualAdvanceNotices === 'function' ? renderAnnualAdvanceNotices(request.advanceNotices) : ''}${typeof departmentReviewDepartments === 'function' ? departmentReviewDepartments('leave', request) : ''}</td>
-                            <td>${escapeHtml(request.startText || "-")}</td>
-                            <td>${escapeHtml(request.endText || "-")}</td>
+                            ${adminReview ? `<td class="leave-range"><span>起 ${escapeHtml(request.startText || "-")}</span><span>迄 ${escapeHtml(request.endText || "-")}</span></td>` :
+                                `<td>${escapeHtml(request.startText || "-")}</td><td>${escapeHtml(request.endText || "-")}</td>`}
                             <td>${escapeHtml(request.duration_hours ?? "-")}${typeof renderLeaveDaysSummary === "function" ? renderLeaveDaysSummary(request) : ""}</td>
-                            <td>${getLeaveStatusBadge(request)}</td>
-                            <td>${escapeHtml(request.approvalModeText || "-")}${typeof renderRequestReviewProgress === 'function' ? renderRequestReviewProgress(request) : ''}</td>
+                            <td>${getLeaveStatusBadge(request)}${adminReview ? '<br>' : '</td><td>'}${escapeHtml(request.approvalModeText || "-")}${typeof renderRequestReviewProgress === 'function' ? renderRequestReviewProgress(request) : ''}</td>
                             <td class="multiline-cell">${escapeHtml(request.reason || "-")}</td>
                             <td class="actions ${reviewMode ? "has-review-comment" : ""}">
                                 <div class="${reviewMode ? "review-action-stack" : "table-actions"}">
@@ -9641,8 +9640,8 @@ function renderAdminLeaveRouteRows(routes = [], employees = [], departments = []
 function renderLeaveAuditAlertRows(alerts = []) {
     if (!alerts.length) return renderEmptyState("目前沒有核准請假與實際打卡的查核警示。");
     return `
-        <div class="data-table-wrap">
-            <table class="data-table">
+        <div class="data-table-wrap leave-audit-scroll" role="region" tabindex="0" aria-label="請假出勤查核結果">
+            <table class="data-table" data-column-layout="fluid">
                 <thead>
                     <tr>
                         <th>警示</th>
@@ -13077,7 +13076,6 @@ const workspaceSubnavConfigs = {
                             // ★ [5] 子導覽徽章同步顯示全部筆數，不再只顯示目前 50 筆頁面。
                             badge: (datasets) => String(datasets.leave?.requestsPage?.totalCount || 0)
                         },
-                        { id: "annualReport", label: "年度特休總表", visible: () => typeof alCanOpen === "function" && alCanOpen(), render: () => renderAnnualReportPanel() },
                         { id: "usage", label: "請假使用總覽", panelIndex: 7, visible: () => hasCurrentAdminPermission("admin.leave.review") },
                         { id: "changes", label: "更正／作廢需求", visible: () => hasCurrentAdminPermission("admin.leave.review") && typeof renderApprovedChangeInbox === "function", render: () => renderApprovedChangeInbox("leave") }
                     ]
