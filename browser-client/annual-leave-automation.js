@@ -17,6 +17,8 @@ function alAutomationView() {
     const policies = alState.data.policies || [];
     const selected =
         draft.policyId || cfg?.policyId || policies.filter((p) => p.effectiveFrom <= year + '-01-01').at(-1)?.id;
+    const policy = policies.find(p => p.id === selected) || {};
+    const advance = alIsAdvance(preview?.config || policy), needsPrior = advance;
     const excluded = new Set(draft.exclude || cfg?.exclude || []);
     const locked = cfg ? 'disabled' : '';
     const rows = preview?.rows || status.rows || [];
@@ -26,12 +28,12 @@ function alAutomationView() {
     const renderRow = (r) => `<tr><td>${alEsc(r.employeeId)} ${alEsc(r.name)}</td><td>${alEsc(r.hireDate || '—')}</td>
         <td class="${r.status === 'ready' ? 'ala-ok' : 'ala-review'}">${r.status === 'ready' ? '正常' : '另行核對'}</td>
         ${preview ? [r.grant, r.used, r.held, r.available].map((n) => '<td>' + display(n) + '</td>').join('') : ''}
-        <td class="al-wrap">${alEsc(r.warning || '—')}</td></tr>`;
+        <td class="al-wrap">${alEsc(r.warning || '—')}${(r.sources || []).map(source => '<div class="al-auto-source">'+alEsc(source.eventKey === 'm6' ? '滿半年' : source.eventKey)+'：可用／預給 '+alEsc(source.availableFrom || source.acquisitionDate)+'；法定取得 '+alEsc(source.acquisitionDate)+'；'+alEsc(alExact(source.hours))+' 小時</div>').join('')}</td></tr>`;
     return `<section class="ala">
         <div class="ala-title"><div><h4>${cfg ? '自動給假設定' : '首次啟用特休管理'}</h4>
         <p>${cfg ? '上次處理 ' + alEsc(cfg.lastRun) + ' · ' + (cfg.enabled ? '已啟用，到期自動入帳' : '已暫停，確認後恢復') : '先試算所有員工。正常人員可一次建立，例外另列。'}</p></div>
         ${cfg?.enabled ? '<button type="button" class="outline-btn" data-ala-action="pause">暫停自動給假</button>' : ''}</div>
-        <p class="ala-tip">從 ${alEsc(year)}/01/01 開始，年資仍從原到職日計算。前一年度已結清的餘額不再帶入，跨年分配給本年度的時數仍會保留。已核准及待審的本期假單會自動扣抵。</p>
+        ${alAdvanceNote(policy)}<p class="ala-tip">從 ${alEsc(year)}/01/01 開始，年資仍從原到職日計算。${advance ? '此為公司整筆／元旦預給，舊年須確已整筆給、全數結清且無遞延。' : '前一年度已結清的餘額不再帶入，跨年分配給本年度的時數仍會保留。'}已核准及待審的本期假單會自動扣抵。</p>
         ${
             !policies.length
                 ? '<p>尚無特休制度，請先到「制度版本」確認適用方式。</p>'
@@ -65,9 +67,9 @@ function alAutomationView() {
             preview
                 ? `<form data-ala-confirm>
           <p>${preview.canConfirm ? '試算有效 15 分鐘。核准後會依名冊自動處理到期資格與新進人員。' : '尚未到啟用日或沒有正常人員，目前只能預覽。'}</p>
-          ${alCheck('settled', '確認納入人員前期已結清，無額外遞延或待補餘額。未確認者已排除。')}
-          ${alCheck('confirm', '確認適用人員、工時及跨年分攤，授權依制度持續自動給假。')}
-          <button type="submit" class="primary-btn" ${preview.canConfirm ? '' : 'disabled'}>確認啟用並建立正常人員額度</button>
+          ${needsPrior ? alPriorFullCheck(draft.priorFullSettled, true) + '<p class="al-note">可先不勾試算；未明確確認舊年整筆已給且全數結清、無遞延，不能啟用。</p>' : ''}${alCheck('settled', '確認納入人員前期已結清，無額外遞延或待補餘額。未確認者已排除。')}
+          ${alCheck('confirm', needsPrior ? '確認適用人員、工時及元旦預給級距，授權依制度持續自動給假。' : '確認適用人員、工時及跨年分攤，授權依制度持續自動給假。')}
+          <button type="submit" class="primary-btn" ${preview.canConfirm && (!needsPrior || draft.priorFullSettled === true) ? '' : 'disabled'} data-ala-start>確認啟用並建立正常人員額度</button>
         </form>`
                 : ''
         }
@@ -93,14 +95,14 @@ async function alAutomationAction(action, form) {
             dayHours: cfg?.dayHours || data.get('dayHours'),
             exclude: data.getAll('exclude'),
         };
-        Object.assign(draft, body, { preview: null, issuesOnly: false });
+        Object.assign(draft, body, { preview: null, issuesOnly: false, priorFullSettled: false });
     } else if (action === 'pause') {
         body = { confirm: true, revision: alState.data.revision };
     } else {
         if (!draft.preview) throw new Error('請先重新試算。');
         body = { previewToken: draft.preview.token };
         if (action === 'confirm')
-            Object.assign(body, { settled: form.elements.settled.checked, confirm: form.elements.confirm.checked });
+            Object.assign(body, { settled: form.elements.settled.checked, confirm: form.elements.confirm.checked, priorFullSettled: form.elements.priorFullSettled?.checked === true });
     }
     alState.busy = true;
     alSetBusy(true);
@@ -168,7 +170,7 @@ document.addEventListener('input', (event) => {
     if (!form) return;
     const draft = (alState.drafts.auto ||= {});
     const data = new FormData(form);
-    Object.assign(draft, Object.fromEntries(data), { exclude: data.getAll('exclude') });
+    Object.assign(draft, Object.fromEntries(data), { exclude: data.getAll('exclude'), priorFullSettled: false });
     alState.dirty = true;
     if (draft.preview) {
         draft.preview = null;
@@ -177,4 +179,12 @@ document.addEventListener('input', (event) => {
         form.parentElement.querySelector('.al-table-wrap')?.remove();
         alMessage('設定已更改，請重新試算。', 'info');
     }
+});
+
+document.addEventListener('change', (event) => {
+    if (event.target.name !== 'priorFullSettled' || !event.target.closest('[data-ala-confirm]')) return;
+    const draft = alState.drafts.auto ||= {};
+    draft.priorFullSettled = event.target.checked;
+    const button = event.target.closest('form').querySelector('[data-ala-start]');
+    if (button) button.disabled = !draft.preview?.canConfirm || !event.target.checked;
 });

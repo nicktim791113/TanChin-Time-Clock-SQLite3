@@ -1,4 +1,8 @@
 /* Shared inline confirmation for supervisor decisions and leave final review. */
+function renderAnnualAdvanceNotices(notices, showWarning = true) {
+    const rows = (Array.isArray(notices) ? notices : [notices]).filter(n => n && typeof n === 'object' && (n.label || n.warning));
+    return rows.map(row => showWarning ? row : { year: row.year, label: row.label }).map(n => `<div class="annual-advance-notice ${n.exceeded || n.insufficient || n.warning ? 'annual-advance-notice-warning' : ''}" ${n.exceeded || n.insufficient || n.warning ? 'role="alert"' : 'role="note"'}>${n.year != null ? `<span class="annual-advance-notice-year">${escapeHtml(String(n.year))} 年</span>` : ''}${n.label ? `<strong>${escapeHtml(String(n.label))}</strong>` : ''}${n.warning ? `<p>${escapeHtml(String(n.warning))}</p>` : ''}</div>`).join('');
+}
 let departmentReviewActive = null;
 function departmentReviewIdentity() {
     return JSON.stringify([state.token, state.dashboard?.role, state.dashboard?.user?.id, Boolean(state.dashboard?.impersonation?.active)]);
@@ -59,7 +63,7 @@ async function departmentReviewDecision(button, kind, role) {
         const preview = response.data?.decisionConfirmation ? response.data : response;
         if (!preview.decisionConfirmation) throw new Error('缺少最新確認資訊，請重新點選。');
         const warning = decision === 'approved' && role !== 'admin' && preview.departmentNotice?.code !== 'matched';
-        panel.innerHTML = `<strong>${decision === 'approved' ? '核准' : '駁回'}前請核對</strong><p>${escapeHtml(preview.employeeId || '')} ${escapeHtml(preview.employeeName || '')}</p><p>${escapeHtml(preview.startAt || '')} 至 ${escapeHtml(preview.endAt || '')}</p><p>${kind === 'leave' ? '請假' : '加班'}部門：${escapeHtml(preview.departmentNotice?.requestDepartmentName || '未填')}</p>${warning ? departmentReviewNotice(preview.departmentNotice) : ''}<p>${escapeHtml(preview.effect || '')}</p>${comment ? `<p>備註：${escapeHtml(comment)}</p>` : ''}<div class="department-review-confirm-buttons"><button type="button" class="outline-btn" data-department-review-cancel>取消</button><button type="button" class="primary-btn" data-department-review-confirm disabled>${decision === 'rejected' ? '確認駁回' : warning ? '仍要核准' : '確認核准'}</button></div>`;
+        panel.innerHTML = `<strong>${decision === 'approved' ? '核准' : '駁回'}前請核對</strong><p>${escapeHtml(preview.employeeId || '')} ${escapeHtml(preview.employeeName || '')}</p><p>${escapeHtml(preview.startAt || '')} 至 ${escapeHtml(preview.endAt || '')}</p><p>${kind === 'leave' ? '請假' : '加班'}部門：${escapeHtml(preview.departmentNotice?.requestDepartmentName || '未填')}</p>${warning ? departmentReviewNotice(preview.departmentNotice) : ''}${kind === 'leave' ? renderAnnualAdvanceNotices(preview.advanceNotices) : ''}<p>${escapeHtml(preview.effect || '')}</p>${comment ? `<p>備註：${escapeHtml(comment)}</p>` : ''}<div class="department-review-confirm-buttons"><button type="button" class="outline-btn" data-department-review-cancel>取消</button><button type="button" class="primary-btn" data-department-review-confirm disabled>${decision === 'rejected' ? '確認駁回' : warning ? '仍要核准' : '確認核准'}</button></div>`;
         const confirm = panel.querySelector('[data-department-review-confirm]');
         const cancel = panel.querySelector('[data-department-review-cancel]');
         panel.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });

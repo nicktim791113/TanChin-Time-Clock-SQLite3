@@ -58,11 +58,11 @@ function exportSnapshot(state, year, employeeView) {
     // Keep evidence, service intervals and unrelated employee master data out of exports.
     const closureFields = ['id', 'allocationId', 'employeeId', 'year', 'sourceYear', 'targetYear', 'amount', 'mode', 'status',
         'periodStart', 'periodEndExclusive', 'originalPeriodStart', 'originalPeriodEndExclusive',
-        'carryHours', 'settlementHours', 'pendingHours', 'unpaidHours', 'createdAt', 'calculatedAt'];
+        'advanceReview', 'carryHours', 'settlementHours', 'pendingHours', 'unpaidHours', 'createdAt', 'calculatedAt'];
     const pick = (row, fields) => Object.fromEntries(fields.filter((key) => Object.hasOwn(row, key)).map((key) => [key, row[key]]));
-    const allocationFields = ['id', 'sourceLotId', 'year', 'kind', 'periodStart', 'periodEndExclusive', 'sourceYear',
+    const allocationFields = ['endedEmployment', 'needsDepartureReview', 'availableFrom', 'acquisitionDate', 'yearGrantMode', 'statutoryStatus', 'pendingSettlementHours', 'settlementDue', 'id', 'sourceLotId', 'year', 'kind', 'periodStart', 'periodEndExclusive', 'sourceYear',
         'dayHours', 'grantHours', 'adjustedHours', 'closedHours', 'usedHours', 'heldHours', 'availableHours', 'expired', 'warnings', 'halfYearMode', 'settlementRule', 'openingHalfYearOnly'];
-    const lotFields = ['id', 'eventKey', 'serviceMonths', 'acquisitionDate', 'baseAcquisitionDate', 'periodStart', 'periodEndExclusive',
+    const lotFields = ['availableFrom', 'yearGrantMode', 'postedStatus', 'id', 'eventKey', 'serviceMonths', 'acquisitionDate', 'baseAcquisitionDate', 'periodStart', 'periodEndExclusive',
         'baselineStatutoryDays', 'statutoryDays', 'statutoryHours', 'status', 'policy', 'calculation'];
     return {
         year, generatedAt: new Date().toISOString(),

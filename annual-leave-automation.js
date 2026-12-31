@@ -10,6 +10,7 @@ const fail = (message, statusCode = 400) => {
     throw Object.assign(new Error(message), { statusCode });
 };
 const systemAudit = (record) => ({ actor_id: 'annual-scheduler', role: 'system', channel: 'scheduler', ...record });
+const advance = (policy) => policy?.yearGrantMode === 'january_advance';
 const yyyy = (date) => Number(date.slice(0, 4));
 const later = (a, b) => (a > b ? a : b);
 
@@ -74,6 +75,7 @@ function createAnnualLeaveAutomation({
             year,
             start,
             policyId: policy.id,
+            ...(advance(policy) ? { yearGrantMode: policy.yearGrantMode } : {}),
             leaveTypeId: policy.leaveTypeId,
             dayHours: String(Number(hours)),
             exclude: [...new Set(body.exclude)].sort(),
@@ -94,6 +96,10 @@ function createAnnualLeaveAutomation({
                 (service.leaveDate || '') !== (person.leave_date || ''))
         )
             return '年資或到離職日有變更，請先核對本段任職';
+        if (advance(cfg) && !account && person.hire_date < cfg.start && cfg.priorFullSettled &&
+            !cfg.confirmedRoster?.some(r => r.employeeId === person.id && r.hireDate === person.hire_date))
+            return '此人未納入已核實舊年度結清名單，請重新試算並確認。';
+        if (account && advance(account) !== advance(cfg)) return '既有權利帳的給假方式不同，請先核對原帳與結清來源';
         if (account && (!service || account.cutoverDate < cfg.start)) return '已有啟用前權利帳，請核對原帳後個別管理';
         if (!account && service && service.cutoverDate !== later(person.hire_date, cfg.start))
             return '個人年資版本的開始日不同，請另行核對';
@@ -145,7 +151,7 @@ function createAnnualLeaveAutomation({
                     confirm: true,
                     takeoverConfirmed: true,
                     reason: '依公司啟用設定與名冊自動建立全時年資',
-                    openingSource: '公司已確認前年度無另行遞延，本期按制度分攤',
+                    openingSource: advance(cfg) ? '元旦預給整筆接管，舊年度無遞延。' : '公司已確認前年度無另行遞延，本期按制度分攤',
                 },
                 audit
             ).service;
@@ -164,19 +170,23 @@ function createAnnualLeaveAutomation({
         for (let y = baseYear; y <= lastYear; y++) {
             for (const policy of relevant) {
                 if (yyyy(policy.effectiveFrom) > y) continue;
+                const next = versions.find(v => v.effectiveFrom > policy.effectiveFrom);
+                if (next && (advance(policy) || advance(next)) && next.effectiveFrom <= y + '-01-01') continue;
+                if (advance(policy) !== advance(cfg)) fail('給假方式已變更，請另行核對切換年度及原帳，未沿用舊啟用設定。');
                 const begins = !active && y === cfg.year && policy.id === initial.id && cutoverDate === cfg.start;
                 const calculation = calculateServiceVersions(person, previous, policy, y, asOf);
                 if (calculation.manualConfirmationRequired)
                     fail(calculation.warnings.find((w) => w.blocking)?.message || '請確認特殊資格日期。');
                 const due = calculation.sourceLots.some(
                     (l) =>
-                        l.status === 'acquired' &&
+                        (advance(policy) ? l.availableFrom <= asOf : l.status === 'acquired') &&
                         !posted.has(l.eventKey) &&
-                        (begins || l.acquisitionDate >= later(cutoverDate, policy.effectiveFrom))
+                        (begins || (l.availableFrom || l.acquisitionDate) >= later(cutoverDate, policy.effectiveFrom))
                 );
                 if (!due && (active || added)) continue;
                 const plan = prepareAuto(
-                    { policyId: policy.id, employeeIds: [employeeId], year: y, asOf, reason: '年資資格自動給假' },
+                    { policyId: policy.id, employeeIds: [employeeId], year: y, asOf, reason: '年資資格自動給假',
+                        priorFullSettled: advance(cfg) && (simulate || cfg.priorFullSettled === true) },
                     begins ? cfg.start : null
                 );
                 const row = plan.rows[0];
@@ -200,8 +210,13 @@ function createAnnualLeaveAutomation({
               ? '未來假單尚無已取得來源'
               : '';
         const result = { added, warning, accountId: current.id };
+        if (advance(cfg)) {
+            result.sources = view.lots.filter(l => l.availableFrom?.startsWith(asYear + '-'))
+                .map(l => ({ availableFrom: l.availableFrom, acquisitionDate: l.acquisitionDate, eventKey: l.eventKey,
+                    hours: l.statutoryHours, yearGrantMode: l.yearGrantMode }));
+        }
         if (simulate) {
-            const b = store.balances([employeeId], asYear).find((r) => r.leave_type_id === cfg.leaveTypeId);
+            const b = store.balances([employeeId], asYear, advance(cfg) ? asOf : null).find((r) => r.leave_type_id === cfg.leaveTypeId);
             if (b?.expiredHours > 0) {
                 result.warning = [
                     result.warning,
@@ -325,8 +340,16 @@ function createAnnualLeaveAutomation({
             const p = resolve(body.token, ctx);
             if (p.cfg.start > today()) fail('尚未到啟用年度，現在只可預覽。');
             if (!p.result.count) fail('本次沒有可自動建立的人員。');
+            if (advance(p.cfg) && body.priorFullSettled !== true)
+                fail('請明確確認前期確已整筆給假、全部結清且無遞延，例外人員另行核對。');
             const old = config();
-            sql.prepare('INSERT OR REPLACE INTO annual_leave_automation VALUES (1,?,?)').run(JSON.stringify(p.cfg), '');
+            const confirmed = advance(p.cfg) ? {
+                ...p.cfg,
+                priorFullSettled: true,
+                confirmedRoster: p.result.rows.filter(r => r.status === 'ready' && r.hireDate < p.cfg.start)
+                    .map(r => ({ employeeId: r.employeeId, hireDate: r.hireDate })),
+            } : p.cfg;
+            sql.prepare('INSERT OR REPLACE INTO annual_leave_automation VALUES (1,?,?)').run(JSON.stringify(confirmed), '');
             const { batchId, ...result } = run(p.cfg, p.asOf, audit, 'confirm');
             if (hash(result) !== hash(p.result)) fail('對帳結果已變更，請重新試算。', 409);
             const summary = {
@@ -341,8 +364,8 @@ function createAnnualLeaveAutomation({
                 'annual_leave_auto_start',
                 batchId,
                 old,
-                { ...p.cfg, ...summary, settled: true, rows: result.rows },
-                '確認自動給假範圍及前期結清，保留原到職日與跨年配置'
+                { ...confirmed, ...summary, settled: true, rows: result.rows },
+                advance(p.cfg) ? '確認前期整筆結清無遞延，保留原到職日，適用元旦預給。' : '確認自動給假範圍及前期結清，保留原到職日與跨年配置'
             );
             return summary;
         })();
@@ -372,9 +395,9 @@ function createAnnualLeaveAutomation({
         }
     }
     function workbook(token, ctx) {
-        const { result } = resolve(token, ctx);
+        const { result, cfg } = resolve(token, ctx);
         const sheet = XLSX.utils.aoa_to_sheet([
-            ['工號', '姓名', '原始到職日', '試算基準日', '本年入帳小時', '已核准', '待審', '可用小時', '處理', '原因'],
+            ['工號', '姓名', '原始到職日', '試算基準日', '本年入帳小時', '已核准', '待審', '可用小時', '處理', '原因', ...(advance(cfg) ? ['可用日／預給日', '法定資格日'] : [])],
             ...result.rows.map((r) => [
                 r.employeeId,
                 r.name,
@@ -386,9 +409,10 @@ function createAnnualLeaveAutomation({
                 r.available,
                 r.status === 'ready' ? '正常' : '另行核對',
                 r.warning,
+                ...(advance(cfg) ? [(r.sources || []).map(s => s.availableFrom).join('、'), (r.sources || []).map(s => s.acquisitionDate).join('、')] : []),
             ]),
         ]);
-        sheet['!cols'] = [14, 20, 16, 16, 16, 12, 12, 14, 14, 58].map((wch) => ({ wch }));
+        sheet['!cols'] = [14, 20, 16, 16, 16, 12, 12, 14, 14, 58, 30, 30].map((wch) => ({ wch }));
         const book = XLSX.utils.book_new();
         XLSX.utils.book_append_sheet(book, sheet, '自動特休試算');
         return XLSX.write(book, { type: 'buffer', bookType: 'xlsx' });

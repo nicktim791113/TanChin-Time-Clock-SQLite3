@@ -1,6 +1,7 @@
 'use strict';
 
 const { randomBytes, createHmac } = require('node:crypto');
+const { advanceNotices } = require('./annual-leave-review-notices');
 
 // A preview is stateless, scoped to this login and invalidated by a server restart.
 // It never substitutes for the current request's permission and stage checks.
@@ -41,7 +42,7 @@ function decisionPreview(db, session, kind, row, stage, decision, comment) {
         row.id, subject, row.created_at, row.updated_at, row.status, row.start_at, row.end_at, row.supervisor_id,
         row.additionalReview?.revision, policy, departmentNotice, decision, comment, effect
     ]);
-    return { departmentNotice, decisionConfirmation, effect };
+    return { departmentNotice, decisionConfirmation, effect, ...(kind === 'leave' ? {advanceNotices:advanceNotices(db,row)} : {}) };
 }
 
 function decisionAudit(notice, decision) {

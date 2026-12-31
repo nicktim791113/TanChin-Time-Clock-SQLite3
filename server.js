@@ -14,6 +14,7 @@ const { createBrowserAccounts, RESET_PERMISSION, REVEAL_PERMISSION } = require('
 const { attachMealRoutes } = require('./meal-routes');
 const { attachRequestCalendarRoutes, monthRange: leaveAuditMonthRange } = require('./request-calendar');
 const { decisionPreview, requireConfirmation, decisionAudit } = require('./review-confirmation');
+const { advanceNotices } = require('./annual-leave-review-notices');
 const { attachSupervisorRoutes } = require('./supervisor-routes');
 const { isSupervisorSimulation, requirePersonalSupervisor } = require('./supervisor-management');
 const { punchHistoryWindow } = require('./employee-browser-settings');
@@ -2116,7 +2117,7 @@ function buildLeaveLookup(employees = dbModule.loadEmployees(), types = dbModule
   };
 }
 
-function formatLeaveRequestForDashboard(request, lookup = buildLeaveLookup()) {
+function formatLeaveRequestForDashboard(request, lookup = buildLeaveLookup(), options = {}) {
   const employee = lookup.employeeMap.get(request.employee_id) || {};
   const supervisor = lookup.employeeMap.get(request.supervisor_id) || {};
   const admin = lookup.employeeMap.get(request.admin_decision_by) || {};
@@ -2126,6 +2127,7 @@ function formatLeaveRequestForDashboard(request, lookup = buildLeaveLookup()) {
     : {};
   return {
     ...request,
+    ...(options.advanceNotices ? { advanceNotices: advanceNotices(dbModule, request, employee) } : {}),
     reviewPolicy: formatRequestReviewPolicy('leave', request, lookup),
     correctionSummary: dbModule.getApprovedCorrections().summary('leave', request.id),
     ...(request.status === 'cancelled' ? { voidSummary: dbModule.getApprovedRequestVoids().summary('leave', request.id) } : {}),
@@ -2176,7 +2178,7 @@ function getEmployeeLeaveState(employee) {
       supervisorId: employee.id,
       status: 'pending_supervisor',
       limit: 100
-    }).map((request) => formatLeaveRequestForDashboard(request, lookup))
+    }).map((request) => formatLeaveRequestForDashboard(request, lookup, {advanceNotices:true}))
   };
 }
 
@@ -2373,12 +2375,12 @@ function getAdminLeaveState(employees = dbModule.loadEmployees(), options = {}) 
   const lookup = buildLeaveLookup(employees, leaveTypes);
   // ★ [8] 首次載入只取第一頁 50 筆，總筆數由 COUNT 查詢取得，不再用 200 筆上限冒充全部資料。
   const requestsPage = canReview
-    ? buildAdminLeaveRequestsPage({}, employees, leaveTypes)
+    ? buildAdminLeaveRequestsPage({}, employees, leaveTypes, {advanceNotices:canReview})
     : { records: [], filters: {}, page: 1, pageSize: 50, totalCount: 0, totalPages: 1, snapshotCreatedAt: null, snapshotId: '' };
   const pendingAdminTotalCount = canReview ? dbModule.countLeaveRequests({ status: 'pending_admin' }) : 0;
   const pendingAdmin = canReview
     ? dbModule.queryLeaveRequests({ status: 'pending_admin', limit: 50, maxLimit: 50 })
-      .map((request) => formatLeaveRequestForDashboard(request, lookup))
+      .map((request) => formatLeaveRequestForDashboard(request, lookup, {advanceNotices:true}))
     : [];
   const audit = canReview ? queryAdminLeaveAudit({}, employees) : null;
   return {
@@ -2568,7 +2570,7 @@ function buildAdminOvertimeRequestQueryContext(input = {}, employees = dbModule.
   };
 }
 
-function buildAdminLeaveRequestsPage(input = {}, employees = dbModule.loadEmployees(), leaveTypes = dbModule.loadLeaveTypes()) {
+function buildAdminLeaveRequestsPage(input = {}, employees = dbModule.loadEmployees(), leaveTypes = dbModule.loadLeaveTypes(), options = {}) {
   const context = buildAdminLeaveRequestQueryContext(input, employees);
   const requestedSnapshotCreatedAt = Number(input.snapshotCreatedAt);
   const requestedSnapshotId = String(input.snapshotId || '').trim();
@@ -2592,7 +2594,7 @@ function buildAdminLeaveRequestsPage(input = {}, employees = dbModule.loadEmploy
     limit: ADMIN_REQUEST_PAGE_SIZE,
     maxLimit: ADMIN_REQUEST_PAGE_SIZE,
     offset: (page - 1) * ADMIN_REQUEST_PAGE_SIZE
-  }).map((request) => formatLeaveRequestForDashboard(request, lookup));
+  }).map((request) => formatLeaveRequestForDashboard(request, lookup, {advanceNotices:options.advanceNotices === true}));
   return {
     records,
     filters: context.filters,
@@ -6480,7 +6482,7 @@ function attachBrowserRoutes(server) {
   // ★ [11] 管理端紀錄查詢端點回傳篩選後總筆數與固定 50 筆頁面，不再依賴 dashboard 的截斷陣列。
   server.post('/api/browser/admin/leave/requests/query', requireBrowserSession, requireAdminPermission('admin.leave.review'), (request, response) => {
     try {
-      const page = buildAdminLeaveRequestsPage(request.body || {});
+      const page = buildAdminLeaveRequestsPage(request.body || {}, undefined, undefined, {advanceNotices:true});
       response.json({
         success: true,
         message: `請假紀錄查詢完成，共 ${page.totalCount} 筆。`,
@@ -8397,7 +8399,7 @@ function createServerApp() {
     db: dbModule, requireSession: requireBrowserSession, requireRole: requireBrowserRole,
     requirePermission: requireAdminPermission,
     buildLookup: (kind) => kind === 'leave' ? buildLeaveLookup() : buildOvertimeLookup(),
-    formatRecord: (kind, row, lookup) => kind === 'leave' ? formatLeaveRequestForDashboard(row, lookup) : formatOvertimeRequestForDashboard(row, lookup)
+    formatRecord: (kind, row, lookup, options) => kind === 'leave' ? formatLeaveRequestForDashboard(row, lookup, options) : formatOvertimeRequestForDashboard(row, lookup)
   });
   attachMealRoutes(server, {
     db: dbModule, requireSession: requireBrowserSession, requireRole: requireBrowserRole,

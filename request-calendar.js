@@ -80,7 +80,7 @@ function attachRequestCalendarRoutes(server, context) {
             const current = Math.min(page, totalPages);
             const lookup = buildLookup(kind);
             const records = query({ ...filters, limit: pageSize, offset: (current - 1) * pageSize })
-                .map(row => formatRecord(kind, row, lookup));
+                .map(row => formatRecord(kind, row, lookup, {advanceNotices:kind === 'leave'}));
             response.json({ success: true, queue: { records, totalCount, page: current, totalPages } });
         });
         for (const role of ['employee', 'admin']) {
@@ -144,7 +144,7 @@ function attachRequestCalendarRoutes(server, context) {
                         const detailFor = (row) => {
                             const actions = actionsFor(row);
                             if (supervisorReview && row.status === 'approved' && !request.browserSession.impersonation?.active && changes?.canPropose(kind, row, actorId)) actions.changeRequest = true;
-                            return { ...formatRecord(kind, row, lookup), startText: timeText(row.start_at), endText: timeText(row.end_at), calendarActions: actions };
+                            return { ...formatRecord(kind, row, lookup, {advanceNotices:kind === 'leave' && (supervisorReview || role === 'admin')}), startText: timeText(row.start_at), endText: timeText(row.end_at), calendarActions: actions };
                         };
                         // Resolve from the same authorized month and filters, never by an
                         // unrestricted ID lookup. The whole request can span other months.

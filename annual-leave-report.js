@@ -10,7 +10,10 @@ const text = (v) =>
         : typeof v === 'object' && v.numerator != null
           ? `${v.decimal} (${v.numerator}/${v.denominator})`
           : String(v);
-const metric = (hours, days) => ({ hours: hours == null ? null : q(hours), days: days == null ? null : q(days) });
+const metric = (hours, days) => ({
+    hours: hours == null ? null : q(hours),
+    days: days == null ? null : q(days),
+});
 function validDate(v) {
     return (
         /^\d{4}-\d{2}-\d{2}$/.test(v) &&
@@ -30,6 +33,9 @@ const allocationSummary = (row) =>
         'sourceLotId',
         'kind',
         'year',
+        'availableFrom',
+        'acquisitionDate',
+        'yearGrantMode',
         'periodStart',
         'periodEndExclusive',
         'hours',
@@ -41,6 +47,11 @@ const allocationSummary = (row) =>
         'availableHours',
         'usability',
         'balanceDate',
+        'usableAsOf',
+        'usableHours',
+        'endedEmployment',
+        'pendingSettlementHours',
+        'settlementDue',
     ]);
 const closureSummary = (row) =>
     pickFields(row, ['id', 'allocationId', 'amount', 'status', 'mode', 'year', 'employeeId']);
@@ -53,27 +64,40 @@ function reportDetails(data) {
                 'id',
                 'eventKey',
                 'acquisitionDate',
+                'availableFrom',
+                'yearGrantMode',
+                'entitlementState',
                 'periodStart',
                 'periodEndExclusive',
                 'status',
                 'postingStatus',
                 'statutoryHours',
                 'statutoryDays',
-            ])
+            ]),
         ),
         closures: data.closures.map(closureSummary),
         ledger: data.ledger.map((row) =>
-            pickFields(row, ['id', 'createdAt', 'action', 'requestId', 'allocationId', 'delta', 'amount'])
+            pickFields(row, ['id', 'createdAt', 'action', 'requestId', 'allocationId', 'delta', 'amount']),
         ),
         history: data.history.map((h) => ({
-            ...pickFields(h, ['id', 'employeeId', 'hireDate', 'leaveDate', 'serviceDate', 'rehireDate', 'settled']),
+            ...pickFields(h, [
+                'id',
+                'employeeId',
+                'hireDate',
+                'leaveDate',
+                'serviceDate',
+                'rehireDate',
+                'settled',
+            ]),
             accounts: (h.accounts || []).map((a) => ({
                 account: { id: a.account?.id },
                 allocations: (a.allocations || []).map(allocationSummary),
                 closures: (a.closures || []).map(closureSummary),
                 requestRows: (a.requestRows || []).map((r) => ({
                     requestId: r.requestId,
-                    rows: (r.rows || []).map((d) => pickFields(d, ['date', 'status', 'amount', 'allocationId'])),
+                    rows: (r.rows || []).map((d) =>
+                        pickFields(d, ['date', 'status', 'amount', 'allocationId']),
+                    ),
                 })),
             })),
         })),
@@ -82,10 +106,15 @@ function reportDetails(data) {
 function report(db, options = {}) {
     const year = Number(options.year || new Date().getFullYear());
     if (!Number.isInteger(year) || year < 2017 || year > 2100)
-        throw Object.assign(new Error('年度須為 2017 至 2100。'), { statusCode: 400 });
+        throw Object.assign(new Error('年度須為 2017 至 2100。'), {
+            statusCode: 400,
+        });
     const s = db.getAnnualLeave().state(year),
         asOf = options.asOf || s.today;
-    if (!validDate(asOf)) throw Object.assign(new Error('截止日期不是有效日期。'), { statusCode: 400 });
+    if (!validDate(asOf))
+        throw Object.assign(new Error('截止日期不是有效日期。'), {
+            statusCode: 400,
+        });
     const from = `${year}-01-01`,
         end = `${year + 1}-01-01`,
         requests = db.queryLeaveRequests({ limit: false });
@@ -94,11 +123,13 @@ function report(db, options = {}) {
         (e) =>
             (!options.department || e.department === options.department) &&
             (!options.search ||
-                `${e.id} ${e.name}`.toLocaleLowerCase().includes(String(options.search).toLocaleLowerCase()))
+                `${e.id} ${e.name}`.toLocaleLowerCase().includes(String(options.search).toLocaleLowerCase())),
     );
     const rows = [];
     const snapshots =
-        typeof db.getAnnualLeave().chargeSnapshots === 'function' ? db.getAnnualLeave().chargeSnapshots() : [];
+        typeof db.getAnnualLeave().chargeSnapshots === 'function'
+            ? db.getAnnualLeave().chargeSnapshots()
+            : [];
     for (const e of employees) {
         const employed = (!e.hire_date || e.hire_date <= asOf) && (!e.leave_date || e.leave_date >= asOf);
         if ((options.status === 'active' && !employed) || (options.status === 'left' && employed)) continue;
@@ -107,25 +138,53 @@ function report(db, options = {}) {
             accounts = allAccounts.filter((x) => x.cutoverDate < end),
             warnings = [];
         const balanceDate =
-            String(year) < s.today.slice(0, 4) ? `${year}-12-31` : String(year) > s.today.slice(0, 4) ? from : s.today;
+            String(year) < s.today.slice(0, 4)
+                ? `${year}-12-31`
+                : String(year) > s.today.slice(0, 4)
+                  ? from
+                  : s.today;
         const allocations = s.allocations
             .filter(
                 (a) =>
                     a.employeeId === e.id &&
                     accounts.some((x) => x.id === a.accountId || !a.accountId) &&
                     a.periodStart < end &&
-                    a.periodEndExclusive > from
+                    a.periodEndExclusive > from,
             )
-            .map((a) => ({
-                ...a,
-                usability:
-                    a.periodEndExclusive <= balanceDate
-                        ? '已到期，不可使用；餘額待結清'
-                        : a.periodStart > balanceDate
-                          ? '使用期間尚未開始'
-                          : '使用期間內',
-                balanceDate,
-            }));
+            .map((a) => {
+                const advance = a.yearGrantMode === 'january_advance';
+                const aggregate = s.balances.find(
+                    (b) => b.employee_id === e.id && (!b.accountId || b.accountId === a.accountId),
+                );
+                const usableAsOf = advance ? aggregate?.usableAsOf || s.today : balanceDate;
+                const endedEmployment = Boolean(
+                    a.endedEmployment ||
+                    (advance &&
+                        (e.leave_date || e.termination_date) &&
+                        s.today > (e.leave_date || e.termination_date)),
+                );
+                const expired = a.periodEndExclusive <= usableAsOf;
+                const future = a.periodStart > usableAsOf;
+                return {
+                    ...a,
+                    endedEmployment,
+                    balanceDate: usableAsOf,
+                    usableAsOf,
+                    usableHours:
+                        endedEmployment || expired || future
+                            ? q('0')
+                            : a.availableHours == null
+                              ? null
+                              : q(a.availableHours),
+                    usability: endedEmployment
+                        ? '任職已結束，不可使用；餘額待核對'
+                        : expired
+                          ? '已到期，不可使用；餘額待結清'
+                          : future
+                            ? '使用期間尚未開始'
+                            : '使用期間內',
+                };
+            });
         const details = {
             history: (s.employmentHistory || []).filter((h) => h.employeeId === e.id),
             sources: [],
@@ -138,6 +197,8 @@ function report(db, options = {}) {
             acquired: metric(null, null),
             annualAcquired: metric(null, null),
             notYet: metric(null, null),
+            advanced: metric(null, null),
+            pendingSettlement: metric(null, null),
             projected: metric(null, null),
             posted: metric(null, null),
             opening: metric(null, null),
@@ -149,11 +210,151 @@ function report(db, options = {}) {
             pending: metric(null, null),
             available: metric(null, null),
         };
+        const annualType =
+            accounts[0]?.leaveTypeId ||
+            s.leaveTypes?.find((t) => t.id === 'annual' || ['特休', '特休假', '特別休假'].includes(t.name))
+                ?.id ||
+            'annual';
+        const applicablePolicies = s.policies.filter((p) => !p.leaveTypeId || p.leaveTypeId === annualType);
         let policy =
             accounts[0]?.policy ||
             s.policies.find((p) => p.id === s.lots.find((l) => l.employeeId === e.id)?.policyId) ||
-            s.policies.filter((p) => p.effectiveFrom <= `${year}-12-31`).at(-1);
-        if (service && policy) {
+            applicablePolicies.filter((p) => p.effectiveFrom <= `${year}-12-31`).at(-1);
+        const selectedPolicy = applicablePolicies.filter((p) => p.effectiveFrom <= from).at(-1) || policy;
+        if (service && selectedPolicy?.yearGrantMode === 'january_advance') {
+            policy = selectedPolicy;
+            try {
+                const versions = service.versions?.length ? service.versions : [service];
+                const run = (terms) =>
+                    c.calculate({
+                        ...policy,
+                        employeeId: e.id,
+                        hireDate: service.hireDate || e.hire_date,
+                        serviceDate: service.serviceDate,
+                        leaveDate: e.leave_date || e.termination_date || undefined,
+                        excludedPeriods: service.excludedPeriods || [],
+                        year,
+                        asOf,
+                        edgeDateConfirmed: !!service.edgeDateConfirmed,
+                        dayHours: terms.dayHours,
+                        employmentType: terms.employmentType,
+                        entitlementFactor: terms.entitlementFactor,
+                        factorBasis: terms.factorBasis,
+                    });
+                const base = run(versions[0]);
+                const calculated = base.sourceLots
+                    .map((source) => {
+                        const available = source.availableFrom || source.acquisitionDate;
+                        const terms =
+                            versions
+                                .filter((v) => (v.effectiveFrom || service.cutoverDate) <= available)
+                                .at(-1) || versions[0];
+                        return run(terms).sourceLots.find(
+                            (lot) =>
+                                lot.eventKey === source.eventKey &&
+                                lot.acquisitionDate === source.acquisitionDate,
+                        );
+                    })
+                    .filter(
+                        (lot) => lot && (lot.availableFrom || lot.acquisitionDate) >= policy.effectiveFrom,
+                    );
+                // A new January policy does not invent the previous policy's
+                // unposted proration. Existing real lots remain immutable evidence.
+                const fixed = s.lots.filter(
+                    (lot) =>
+                        lot.employeeId === e.id &&
+                        (!lot.accountId || accounts.some((a) => a.id === lot.accountId)) &&
+                        lot.periodStart < end &&
+                        lot.periodEndExclusive > from,
+                );
+                const changedQualification = fixed.some((lot) =>
+                    calculated.some(
+                        (candidate) =>
+                            candidate.eventKey === lot.eventKey &&
+                            candidate.acquisitionDate !== lot.acquisitionDate,
+                    ),
+                );
+                const relevant = [
+                    ...new Map([...calculated, ...fixed].map((lot) => [lot.eventKey, lot])).values(),
+                ].map((lot) => ({
+                    ...lot,
+                    status:
+                        (e.leave_date || e.termination_date) &&
+                        lot.acquisitionDate > (e.leave_date || e.termination_date)
+                            ? 'ineligible_after_leave'
+                            : lot.acquisitionDate <= asOf
+                              ? 'acquired'
+                              : 'projected',
+                }));
+                const part = (lot) =>
+                    c.partitionLot(lot, {
+                        year,
+                        prorationBasis:
+                            lot.policy?.prorationBasis || policy.prorationBasis || 'calendar_month',
+                    });
+                const total = (sources) => {
+                    const parts = sources
+                        .filter(
+                            (l) =>
+                                l.yearGrantMode === 'january_advance' ||
+                                l.status !== 'ineligible_after_leave',
+                        )
+                        .map(part);
+                    return metric(sum(parts.map((a) => a.rawHours)), sum(parts.map((a) => a.rawDays)));
+                };
+                details.sources = relevant;
+                metrics.projected = total(relevant);
+                const acquired = relevant.filter((l) => l.status === 'acquired');
+                metrics.acquired = metric(
+                    sum(acquired.map((l) => l.statutoryHours)),
+                    sum(acquired.map((l) => l.statutoryDays)),
+                );
+                metrics.annualAcquired = total(acquired);
+                metrics.notYet = total(relevant.filter((l) => l.status !== 'acquired'));
+                if (accounts.length)
+                    metrics.advanced = total(
+                        relevant.filter(
+                            (l) =>
+                                l.yearGrantMode === 'january_advance' &&
+                                l.status !== 'acquired' &&
+                                (l.availableFrom || l.acquisitionDate) <= asOf &&
+                                fixed.some(
+                                    (f) =>
+                                        f.eventKey === l.eventKey && f.acquisitionDate === l.acquisitionDate,
+                                ),
+                        ),
+                    );
+                warnings.push(...base.warnings.map((w) => w.message));
+                warnings.push(
+                    '元旦預給的可用日與法定資格日分開；預給尚未實得不加進已取得。年底未休僅列待結算工資，不代表已付款。',
+                );
+                if (fixed.some((l) => l.yearGrantMode !== 'january_advance')) {
+                    metrics.projected = metric(null, null);
+                    warnings.push(
+                        '舊制已入帳來源依原快照保留；與新制混用時年度預計留空另核對，未入帳的前年度理論分攤不補加到新制。',
+                    );
+                }
+                if (
+                    relevant.some(
+                        (l) => l.yearGrantMode === 'january_advance' && l.status === 'ineligible_after_leave',
+                    )
+                )
+                    warnings.push('已預給來源於法定資格日前離職，未成就部分不是已取得法定權利，須另行核對。');
+                if (changedQualification)
+                    warnings.push(
+                        '已入帳法定資格日與目前年資試算不同，原快照保留；資格成就與年度總額須人工核對。',
+                    );
+                if (base.manualConfirmationRequired || service.reviewRequired || changedQualification) {
+                    metrics.projected = metric(null, null);
+                    metrics.acquired = metric(null, null);
+                    metrics.annualAcquired = metric(null, null);
+                    metrics.notYet = metric(null, null);
+                    warnings.push('新制年資或資格日待核對；未知總額留空，不以預給代替實得。');
+                }
+            } catch (err) {
+                warnings.push('元旦預給來源待核對：' + err.message);
+            }
+        } else if (service && policy) {
             try {
                 const input = {
                     employeeId: e.id,
@@ -180,7 +381,7 @@ function report(db, options = {}) {
                                 employmentType: v.employmentType,
                                 entitlementFactor: v.entitlementFactor,
                                 factorBasis: v.factorBasis,
-                            })
+                            }),
                         );
                     return results.get(key);
                 };
@@ -199,7 +400,7 @@ function report(db, options = {}) {
                 const acquired = sources.filter((l) => l.status === 'acquired');
                 metrics.acquired = metric(
                     sum(acquired.map((l) => l.statutoryHours)),
-                    sum(acquired.map((l) => l.statutoryDays))
+                    sum(acquired.map((l) => l.statutoryDays)),
                 );
                 // Anniversary reports include sources intersecting the year, not just events in it.
                 let relevant = sources;
@@ -213,7 +414,9 @@ function report(db, options = {}) {
                         factorBasis: versions[0].factorBasis,
                     });
                     relevant = [
-                        ...previous.sourceLots.filter((l) => l.periodStart < end && l.periodEndExclusive > from),
+                        ...previous.sourceLots.filter(
+                            (l) => l.periodStart < end && l.periodEndExclusive > from,
+                        ),
                         ...sources,
                     ];
                     relevant = [...new Map(relevant.map((l) => [l.eventKey, l])).values()];
@@ -222,23 +425,32 @@ function report(db, options = {}) {
                 const acquiredRelevant = relevant.filter((l) => l.status === 'acquired');
                 metrics.acquired = metric(
                     sum(acquiredRelevant.map((l) => l.statutoryHours)),
-                    sum(acquiredRelevant.map((l) => l.statutoryDays))
+                    sum(acquiredRelevant.map((l) => l.statutoryDays)),
                 );
                 const segments = relevant
                     .filter((l) => l.status !== 'ineligible_after_leave')
                     .map((l) =>
                         policy.period === 'calendar_year'
-                            ? c.partitionLot(l, { year, prorationBasis: policy.prorationBasis || 'calendar_month' })
-                            : { rawHours: l.statutoryHours, rawDays: l.statutoryDays }
+                            ? c.partitionLot(l, {
+                                  year,
+                                  prorationBasis: policy.prorationBasis || 'calendar_month',
+                              })
+                            : { rawHours: l.statutoryHours, rawDays: l.statutoryDays },
                     );
-                metrics.projected = metric(sum(segments.map((x) => x.rawHours)), sum(segments.map((x) => x.rawDays)));
+                metrics.projected = metric(
+                    sum(segments.map((x) => x.rawHours)),
+                    sum(segments.map((x) => x.rawDays)),
+                );
                 const annualPart = (status) => {
                     const parts = relevant
                         .filter((l) => l.status === status)
                         .map((l) =>
                             policy.period === 'calendar_year'
-                                ? c.partitionLot(l, { year, prorationBasis: policy.prorationBasis || 'calendar_month' })
-                                : { rawHours: l.statutoryHours, rawDays: l.statutoryDays }
+                                ? c.partitionLot(l, {
+                                      year,
+                                      prorationBasis: policy.prorationBasis || 'calendar_month',
+                                  })
+                                : { rawHours: l.statutoryHours, rawDays: l.statutoryDays },
                         );
                     return metric(sum(parts.map((x) => x.rawHours)), sum(parts.map((x) => x.rawDays)));
                 };
@@ -258,17 +470,30 @@ function report(db, options = {}) {
                 sum(allocations.filter(predicate).map((a) => c.divide(a[field] || '0', a.dayHours)));
             const m = (field, predicate) => metric(total(field, predicate), days(field, predicate));
             metrics.posted = m('hours', (a) => !['carry', 'opening'].includes(a.kind));
+            if (metrics.advanced.hours == null)
+                metrics.advanced = m(
+                    'hours',
+                    (a) =>
+                        a.yearGrantMode === 'january_advance' &&
+                        (a.availableFrom || a.periodStart) <= asOf &&
+                        a.acquisitionDate &&
+                        (a.acquisitionDate > asOf || (e.leave_date && a.acquisitionDate > e.leave_date)),
+                );
             metrics.opening = m('hours', (a) => a.kind === 'opening');
             metrics.carry = m('hours', (a) => a.kind === 'carry');
             metrics.adjusted = m('adjustedHours');
             metrics.closed = m('closedHours');
+            if (allocations.some((a) => a.pendingSettlementHours != null))
+                metrics.pendingSettlement = m('pendingSettlementHours');
             const usage = { approved: [], future: [], pending: [] };
             for (const req of requestList.filter(
                 (r) =>
                     r.employee_id === e.id &&
                     accounts.some(
-                        (a) => a.leaveTypeId === r.leave_type_id && Number(r.created_at) > Number(a.employeeEpoch || 0)
-                    )
+                        (a) =>
+                            a.leaveTypeId === r.leave_type_id &&
+                            Number(r.created_at) > Number(a.employeeEpoch || 0),
+                    ),
             )) {
                 if (!['approved', 'pending_admin', 'pending_supervisor'].includes(req.status)) continue;
                 const mapped = snapshots
@@ -276,7 +501,11 @@ function report(db, options = {}) {
                     .flatMap((x) => x.requestRows)
                     .find((x) => x.requestId === req.id);
                 let charges = mapped
-                    ? mapped.rows.map((x) => ({ date: x.date, hours: x.amount, allocationId: x.allocationId }))
+                    ? mapped.rows.map((x) => ({
+                          date: x.date,
+                          hours: x.amount,
+                          allocationId: x.allocationId,
+                      }))
                     : db.getLeaveEntitlements().charges(req.id);
                 if (!charges.length) {
                     const start = day(req.start_at),
@@ -287,7 +516,7 @@ function report(db, options = {}) {
                         warnings.push(`請假單 ${req.id} 缺少每日分攤；不可按開始日全數歸年。`);
                 }
                 const relevant = charges.filter(
-                    (x) => x.date >= from && x.date < end && accounts.some((a) => x.date >= a.cutoverDate)
+                    (x) => x.date >= from && x.date < end && accounts.some((a) => x.date >= a.cutoverDate),
                 );
                 if (!relevant.length) continue;
                 details.requests.push({
@@ -298,19 +527,19 @@ function report(db, options = {}) {
                     daily: relevant,
                 });
                 for (const charge of relevant)
-                    usage[req.status === 'approved' ? (charge.date <= asOf ? 'approved' : 'future') : 'pending'].push(
-                        q(typeof charge.hours === 'object' ? charge.hours : String(charge.hours))
-                    );
+                    usage[
+                        req.status === 'approved' ? (charge.date <= asOf ? 'approved' : 'future') : 'pending'
+                    ].push(q(typeof charge.hours === 'object' ? charge.hours : String(charge.hours)));
             }
             const dayHours = allocations[0]?.dayHours || accounts[0].dayHours,
                 mixed = allocations.some((a) => c.compare(a.dayHours, dayHours) !== 0);
             for (const key of Object.keys(usage))
                 metrics[key] = metric(sum(usage[key]), mixed ? null : c.divide(sum(usage[key]), dayHours));
             // Current ledger availability includes reservations and future approvals. It is not a past snapshot.
-            metrics.available = m('availableHours');
+            metrics.available = m('usableHours');
             warnings.push(
                 ...accounts.flatMap((a) => a.warnings || []),
-                ...allocations.flatMap((a) => a.warnings || [])
+                ...allocations.flatMap((a) => a.warnings || []),
             );
             const balances = s.balances.filter((b) => b.employee_id === e.id);
             if (balances.some((b) => ('usableHours' in b ? b.usableHours : b.availableHours) == null))
@@ -323,39 +552,64 @@ function report(db, options = {}) {
                                 b.exact?.usableHours ??
                                 b.usableHours ??
                                 b.exact?.availableHours ??
-                                String(b.availableHours)
-                        )
+                                String(b.availableHours),
+                        ),
                     ),
                     balances.some(
-                        (b) => ('usableDays' in (b.exact || {}) ? b.exact.usableDays : b.exact?.availableDays) == null
+                        (b) =>
+                            ('usableDays' in (b.exact || {}) ? b.exact.usableDays : b.exact?.availableDays) ==
+                            null,
                     )
                         ? null
-                        : sum(balances.map((b) => b.exact?.usableDays ?? b.exact.availableDays))
+                        : sum(balances.map((b) => b.exact?.usableDays ?? b.exact.availableDays)),
                 );
             const expired = sum(balances.map((b) => b.exact?.expiredHours ?? b.expiredHours ?? '0'));
             if (c.compare(expired, '0') > 0)
-                warnings.push(`到期未清另計 ${text(expired)} 小時，不列入目前可用；可用基準日 ${balanceDate}。`);
+                warnings.push(
+                    `到期未清另計 ${text(expired)} 小時，不列入目前可用；可用基準日 ${[...new Set(allocations.map((a) => a.usableAsOf))].join('、') || balanceDate}。`,
+                );
             if (accounts.some((a) => a.cutoverDate > from))
                 warnings.push('本年度不足全年建帳；請假與餘額僅涵蓋接管日起，前段請另核對。');
             if (mixed) warnings.push('年度混合每日工時；請假天數不以單一日工時推算，請看小時及來源明細。');
         }
         if (!accounts.length && allAccounts.length)
             warnings.push('所選年度在接管起日前，屬接管前未建帳；用假與可用留白，封存舊段仍可查看。');
-        details.sources = details.sources.map((l) => ({
-            ...l,
-            postingStatus: s.lots.some(
-                (p) => p.employeeId === e.id && p.eventKey === l.eventKey && p.acquisitionDate === l.acquisitionDate
-            )
-                ? '已入帳'
-                : l.status === 'acquired'
-                  ? '已取得未入帳'
-                  : '未取得未入帳',
-        }));
+        details.sources = details.sources.map((l) => {
+            const posted = s.lots.some(
+                (p) =>
+                    p.employeeId === e.id &&
+                    p.eventKey === l.eventKey &&
+                    p.acquisitionDate === l.acquisitionDate,
+            );
+            const advance =
+                l.yearGrantMode === 'january_advance' &&
+                l.status !== 'acquired' &&
+                (l.availableFrom || l.acquisitionDate) <= asOf;
+            return {
+                ...l,
+                entitlementState:
+                    l.status === 'acquired'
+                        ? 'acquired'
+                        : l.status === 'ineligible_after_leave'
+                          ? 'left_before_acquisition'
+                          : advance && posted
+                            ? 'advanced_unearned'
+                            : 'not_acquired',
+                postingStatus: posted
+                    ? advance
+                        ? '已預給入帳，尚未實得法定權利'
+                        : '已入帳'
+                    : l.status === 'acquired'
+                      ? '已取得未入帳'
+                      : '未取得未入帳',
+            };
+        });
         if (service?.reviewRequired) {
             metrics.acquired = metric(null, null);
             metrics.projected = metric(null, null);
             metrics.annualAcquired = metric(null, null);
             metrics.notYet = metric(null, null);
+            metrics.advanced = metric(null, null);
             warnings.push('年資異動待核對，試算暫不作為確定權利。');
         }
         if (!String(asOf).startsWith(String(year) + '-'))
@@ -363,7 +617,14 @@ function report(db, options = {}) {
         if (!accounts.length && service && policy)
             warnings.push('年度預計為已核對年資的參考試算，尚未入帳，不可用來請假扣抵。');
         if (details.history.length) warnings.push('同工號有封存任職段，舊段明細另列，不併入本次任職餘額。');
+        const notice = s.balances.find(
+            (b) => b.employee_id === e.id && b.advanceNotice?.year === year,
+        )?.advanceNotice;
+        const advanceNotice = notice?.label
+            ? pickFields(notice, ['year', 'label', 'warning', 'exceeded', 'insufficient'])
+            : null;
         rows.push({
+            advanceNotice,
             employeeId: e.id,
             name: e.name,
             department: e.department || '',
@@ -389,9 +650,15 @@ function report(db, options = {}) {
             status: options.status || '',
         },
         generatedAt: new Date().toISOString(),
-        balanceBasis:
-            '可用依來源使用期間判斷，排除到期未清；已扣未來核准及待審。當年度以今日、以前年份以年底、未來年份以年初為基準，不是請假截止日歷史快照',
-        projectionBasis: '年度預計保留精確原值，未包含新給假進位差額；不等同可用額度',
+        balanceBasis: rows.some(
+            (r) =>
+                r.details.sources.some((l) => l.yearGrantMode === 'january_advance') ||
+                r.details.allocations.some((a) => a.yearGrantMode === 'january_advance'),
+        )
+            ? '新制可用以目前實際系統日期為準，查過去年份也不恢復已到期或離職後的可用額；待結算工資另列。舊制仍採當年度今日、過去年份年底、未來年份年初。已扣未來核准及待審；兩制皆不是請假截止日歷史快照'
+            : '可用依來源使用期間判斷，排除到期未清；已扣未來核准及待審。當年度以今日、以前年份以年底、未來年份以年初為基準，不是請假截止日歷史快照',
+        projectionBasis:
+            '年度預計保留精確原值，未包含新給假進位差額；不等同可用額度。可用／預給日與法定資格日分開；已預給不等於已取得。到期待結算工資尚待人工確認，wage_pending 是已確認待薪資處理，兩者都不代表已付款',
         departments: [...new Set(s.employees.map((e) => e.department).filter(Boolean))].sort(),
         rows,
     };
@@ -414,12 +681,17 @@ const columns = {
     adjusted: '調整',
     closed: '已結算',
     annualAcquired: '年度配置已取得原值',
-    notYet: '年度配置未達資格原值',
+    notYet: '年度配置未實得原值（含離職未成就）',
     acquired: '相關來源已取得完整權利',
+    advanced: '已預給尚未實得（入帳額）',
+    pendingSettlement: '到期待結算工資（未確認）',
 };
 function workbook(data) {
     const XLSX = require('xlsx'),
         book = XLSX.utils.book_new();
+    const noticeColumns = data.rows.some((row) => row.advanceNotice?.label)
+        ? ['元旦預發提示', '預發申請警示']
+        : [];
     const header = [
         '工號',
         '姓名',
@@ -431,6 +703,7 @@ function workbook(data) {
         '建帳狀態',
         ...Object.values(columns).flatMap((x) => [x + '（天）', x + '（小時）']),
         '警示',
+        ...noticeColumns,
     ];
     const rows = data.rows.map((r) => [
         r.employeeId,
@@ -450,14 +723,15 @@ function workbook(data) {
                 : Number(r.metrics[k].hours.numerator) / Number(r.metrics[k].hours.denominator),
         ]),
         r.warnings.join(' '),
+        ...(noticeColumns.length ? [r.advanceNotice?.label || '', r.advanceNotice?.warning || ''] : []),
     ]);
     const safeRows = (values) =>
         values.map((row) =>
             row.map((value) =>
                 typeof value === 'string' && value.length > 32000
                     ? value.slice(0, 31980) + '…（內容過長，已截短）'
-                    : value
-            )
+                    : value,
+            ),
         );
     const sheet = XLSX.utils.aoa_to_sheet(
         safeRows([
@@ -466,10 +740,14 @@ function workbook(data) {
             [data.projectionBasis],
             header,
             ...rows,
-        ])
+        ]),
     );
-    sheet['!autofilter'] = { ref: `A4:${XLSX.utils.encode_col(header.length - 1)}${rows.length + 4}` };
-    sheet['!cols'] = header.map((_, i) => ({ wch: i === header.length - 1 ? 65 : i < 8 ? 16 : 23 }));
+    sheet['!autofilter'] = {
+        ref: `A4:${XLSX.utils.encode_col(header.length - 1)}${rows.length + 4}`,
+    };
+    sheet['!cols'] = header.map((_, i) => ({
+        wch: i === header.length - 1 ? 65 : i < 8 ? 16 : 23,
+    }));
     for (let ri = 0; ri < data.rows.length; ri++)
         for (let ki = 0; ki < Object.keys(columns).length; ki++)
             for (let ui = 0; ui < 2; ui++) {
@@ -539,11 +817,16 @@ function workbook(data) {
             '原扣抵來源',
             '批次帳面餘額小時',
             '到期待結小時',
+            '可用／預給日',
+            '法定資格日',
+            '年度給假方式',
+            '到期待結算工資（未確認小時）',
+            '是否已到結算期',
         ],
     ];
     const addAllocation = (r, a, segment, archived = false) => {
         const expired = !archived && a.periodEndExclusive <= a.balanceDate;
-        const unavailable = archived || expired || a.periodStart > a.balanceDate;
+        const unavailable = archived || a.endedEmployment || expired || a.periodStart > a.balanceDate;
         const pending = expired && a.availableHours != null && c.compare(a.availableHours, '0') > 0;
         details.push([
             r.employeeId,
@@ -559,10 +842,16 @@ function workbook(data) {
             hoursCell(a.closedHours),
             hoursCell(a.usedHours),
             hoursCell(a.heldHours),
-            hoursCell(unavailable ? '0' : a.availableHours),
+            hoursCell(unavailable ? '0' : (a.usableHours ?? a.availableHours)),
             a.sourceLotId || '',
             hoursCell(a.availableHours),
             hoursCell(pending ? a.availableHours : '0'),
+            a.availableFrom || a.periodStart,
+            a.acquisitionDate || '',
+            a.yearGrantMode !== 'january_advance' ? '原制／依原快照'
+                : a.availableFrom < a.acquisitionDate ? '元旦預給（不跨年分攤）' : '資格當日整筆給假',
+            hoursCell(a.pendingSettlementHours),
+            a.settlementDue == null ? '未知／原制' : a.settlementDue ? '是，待人工確認' : '否',
         ]);
     };
     for (const r of data.rows) {
@@ -598,6 +887,18 @@ function workbook(data) {
                 l.periodEndExclusive,
                 statusName(l.status) + '／' + l.postingStatus,
                 hoursCell(l.statutoryHours),
+                '',
+                '',
+                '',
+                '',
+                '',
+                '',
+                '',
+                '',
+                l.availableFrom || l.acquisitionDate,
+                l.acquisitionDate,
+                l.yearGrantMode !== 'january_advance' ? '原制／依原快照'
+                    : l.availableFrom < l.acquisitionDate ? '元旦預給（可用不等於實得）' : '資格當日整筆給假',
             ]);
         for (const h of r.details.history || []) {
             const oldSegment = (h.hireDate || '') + ' ～ ' + (h.leaveDate || '') + '（封存）';
@@ -700,9 +1001,21 @@ function workbook(data) {
             ]);
     }
     // Explicit export columns only: never dump snapshots, evidence, reasons or JSON.
-    const detailSheet = XLSX.utils.aoa_to_sheet(safeRows(details));
-    detailSheet['!cols'] = details[0].map((_, i) => ({ wch: i === 2 ? 34 : i === 4 || i === 14 ? 38 : 22 }));
-    detailSheet['!autofilter'] = { ref: 'A1:Q' + details.length };
+    const expandedDetails = data.rows.some(
+        (r) =>
+            r.details.sources.some((l) => l.yearGrantMode === 'january_advance') ||
+            r.details.allocations.some(
+                (a) => a.yearGrantMode === 'january_advance' || a.pendingSettlementHours != null,
+            ),
+    );
+    const visibleDetails = expandedDetails ? details : details.map((row) => row.slice(0, 17));
+    const detailSheet = XLSX.utils.aoa_to_sheet(safeRows(visibleDetails));
+    detailSheet['!cols'] = visibleDetails[0].map((_, i) => ({
+        wch: i === 2 ? 34 : i === 4 || i === 14 ? 38 : 22,
+    }));
+    detailSheet['!autofilter'] = {
+        ref: 'A1:' + XLSX.utils.encode_col(visibleDetails[0].length - 1) + details.length,
+    };
     XLSX.utils.book_append_sheet(book, detailSheet, '逐人來源明細');
     return XLSX.write(book, { bookType: 'xlsx', type: 'buffer' });
 }

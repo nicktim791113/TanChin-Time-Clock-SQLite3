@@ -241,7 +241,7 @@ function alRenderRehire() {
               ],
           ])
         : '';
-    return `<section class="al-card al-employment"><h4>重新入職</h4><p>沿用原工號，另建新受僱段。舊段到離職日、年資與假帳完整保留；離職帳務未結清前不能重入。</p><form data-al-rehire><div class="al-form-grid">${alSelect('原工號／員工', 'employeeId', d.employeeId, alEmployeeOptions(), 'required data-al-rehire-person')}</div>${current}${history.length ? `<div class="al-table-wrap"><table class="al-table"><thead><tr><th>到職～離職</th><th>年資起算</th><th>年資</th><th>帳務核對</th></tr></thead><tbody>${history.map((h) => `<tr><td>${alEsc(h.hireDate || '—')} ～ ${alEsc(h.leaveDate || '在職')}</td><td>${alEsc(h.serviceDate || h.hireDate || '—')}</td><td>${alEsc(h.serviceYears ?? h.years ?? '見計算明細')}</td><td>${alEsc(h.settlementStatusLabel || (h.settled === false || h.canRehire === false || h.settlementStatus === 'pending' ? '未結清，禁止重新入職' : h.settled === true ? '已結清' : '由伺服器再次核對'))}</td></tr>`).join('')}</tbody></table></div>` : alEmpty('選擇員工後查看歷史受僱段。')}${alEmploymentHistoryDetails(history)}${blocked ? alWarnings([person && !person.leave_date ? '此員工尚未登記離職，不能重新入職。' : '離職年資或帳務尚未結清，請先完成舊段核對與結算。']) : ''}<div class="al-form-grid">${alField('新到職日', 'hireDate', d.hireDate, 'date', 'required')}${alField('新段年資起算日', 'serviceDate', d.serviceDate || d.hireDate, 'date', 'required')}${alText('重新入職原因', 'reason', d.reason, 'required maxlength="500"')}</div><p class="al-note">預設全時、每日 8 小時；特殊工時可於新段年資核對再修訂。</p>${alCheck('confirm', '本人確認舊段帳務已結清，保留歷史並建立新受僱段', d.confirm)}<div class="al-actions"><button class="primary-btn" type="submit" ${blocked ? 'disabled' : ''}>確認重新入職</button></div></form></section>`;
+    return `<section class="al-card al-employment"><h4>重新入職</h4><p>沿用原工號，另建新受僱段。舊段到離職日、年資與假帳完整保留；離職帳務未結清前不能重入。</p><form data-al-rehire><div class="al-form-grid">${alSelect('原工號／員工', 'employeeId', d.employeeId, alEmployeeOptions(), 'required data-al-rehire-person')}</div>${current}${person?.leave_date && (alState.data?.allocations || []).some(a => a.employeeId === d.employeeId && a.needsDepartureReview) ? `<section class="al-advance-review"><h5>舊任職預給差額核對</h5><p>已用完的預給仍須確認當時法定資格及已休差額，系統不自動追扣。</p>${alCheck('advanceReviewed', '已另行核對前段預給、已休與結清紀錄', d.advanceReviewed)}${alText('人工核對依據', 'advanceEvidence', d.advanceEvidence, 'maxlength="500" required')}</section>` : ''}${history.length ? `<div class="al-table-wrap"><table class="al-table"><thead><tr><th>到職～離職</th><th>年資起算</th><th>年資</th><th>帳務核對</th></tr></thead><tbody>${history.map((h) => `<tr><td>${alEsc(h.hireDate || '—')} ～ ${alEsc(h.leaveDate || '在職')}</td><td>${alEsc(h.serviceDate || h.hireDate || '—')}</td><td>${alEsc(h.serviceYears ?? h.years ?? '見計算明細')}</td><td>${alEsc(h.settlementStatusLabel || (h.settled === false || h.canRehire === false || h.settlementStatus === 'pending' ? '未結清，禁止重新入職' : h.settled === true ? '已結清' : '由伺服器再次核對'))}</td></tr>`).join('')}</tbody></table></div>` : alEmpty('選擇員工後查看歷史受僱段。')}${alEmploymentHistoryDetails(history)}${blocked ? alWarnings([person && !person.leave_date ? '此員工尚未登記離職，不能重新入職。' : '離職年資或帳務尚未結清，請先完成舊段核對與結算。']) : ''}<div class="al-form-grid">${alField('新到職日', 'hireDate', d.hireDate, 'date', 'required')}${alField('新段年資起算日', 'serviceDate', d.serviceDate || d.hireDate, 'date', 'required')}${alText('重新入職原因', 'reason', d.reason, 'required maxlength="500"')}</div><p class="al-note">預設全時、每日 8 小時；特殊工時可於新段年資核對再修訂。</p>${alCheck('confirm', '本人確認舊段帳務已結清，保留歷史並建立新受僱段', d.confirm)}<div class="al-actions"><button class="primary-btn" type="submit" ${blocked ? 'disabled' : ''}>確認重新入職</button></div></form></section>`;
 }
 function alEmploymentSyncOpening(form) {
     const e = form.elements;
@@ -291,6 +291,7 @@ document.addEventListener('change', (event) => {
         const old = alState.drafts.rehire || {},
             next = Object.fromEntries(new FormData(rehire));
         next.confirm = rehire.elements.confirm.checked;
+        next.advanceReviewed = rehire.elements.advanceReviewed?.checked === true;
         if (input.name === 'hireDate' && (!old.serviceDate || old.serviceDate === old.hireDate)) {
             next.serviceDate = next.hireDate;
             rehire.elements.serviceDate.value = next.hireDate;
@@ -365,6 +366,8 @@ async function alSubmitRehire(form) {
                 confirm: true,
                 dayHours: '8',
                 employmentType: 'full_time',
+                advanceReviewed: form.elements.advanceReviewed?.checked === true,
+                advanceEvidence: d.advanceEvidence || '',
             },
         });
         if (identity !== alState.identity) return;

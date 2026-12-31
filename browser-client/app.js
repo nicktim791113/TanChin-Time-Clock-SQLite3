@@ -9405,7 +9405,7 @@ function renderEmployeeLeaveRequestRows(requests = [], { showEmployee = false, r
                     ${requests.map((request) => `
                         <tr>
                             ${showEmployee ? `<td>${escapeHtml(`${request.employeeId || "-"} / ${request.employeeName || "-"}`)}</td>` : ""}
-                            <td>${escapeHtml(request.leaveTypeName || "-")}<br><small>${escapeHtml(requestReviewSubmitterText(request))}</small>${typeof departmentReviewDepartments === 'function' ? departmentReviewDepartments('leave', request) : ''}</td>
+                            <td>${escapeHtml(request.leaveTypeName || "-")}<br><small>${escapeHtml(requestReviewSubmitterText(request))}</small>${typeof renderAnnualAdvanceNotices === 'function' ? renderAnnualAdvanceNotices(request.advanceNotices) : ''}${typeof departmentReviewDepartments === 'function' ? departmentReviewDepartments('leave', request) : ''}</td>
                             <td>${escapeHtml(request.startText || "-")}</td>
                             <td>${escapeHtml(request.endText || "-")}</td>
                             <td>${escapeHtml(request.duration_hours ?? "-")}${typeof renderLeaveDaysSummary === "function" ? renderLeaveDaysSummary(request) : ""}</td>

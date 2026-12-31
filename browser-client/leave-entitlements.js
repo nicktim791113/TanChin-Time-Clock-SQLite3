@@ -5,7 +5,7 @@ auditActionLabels.leave_entitlement_settings = '額度制度設定';
 auditActionLabels.leave_entitlement_allocation = '每日扣抵分配';
 auditTargetTypeLabels.leave_entitlement = '假別額度';
 const leEscape = (value) => escapeHtml(String(value ?? ''));
-const leNumber = (value) => value == null ? '待確認' : Number(value.toFixed(2)).toString();
+const leNumber = (value) => { if (value == null) return '待確認'; const n = typeof value === 'object' ? value.numerator != null ? Number(value.numerator) / Number(value.denominator) : Number(value.decimal) : Number(value); return Number.isFinite(n) ? Number(n.toFixed(2)).toString() : '待確認'; };
 const leCanManage = () => !state.dashboard?.impersonation?.active && (state.dashboard?.role === 'system_admin' || hasCurrentAdminPermission('admin.leave.balances.manage'));
 const leField = (label, name, type, value, attributes = '') => `<label class="field"><span>${label}</span><input name="${name}" type="${type}" value="${leEscape(value)}" ${attributes}></label>`;
 function leSelectedTypeInfo(data = leState.data) {
@@ -36,12 +36,12 @@ function leBalanceTable(rows, people = [], types = [], preview = false) {
         ${people.length ? `<td>${!preview && leCanManage() && r.mode !== 'annual_ledger' ? `<button type="button" class="le-edit-employee" data-action="le-edit-employee" data-employee="${leEscape(r.employee_id)}">${leEscape(r.employee_id)} ${leEscape(people.find((e) => e.id === r.employee_id)?.name)}</button>` : `${leEscape(r.employee_id)} ${leEscape(people.find((e) => e.id === r.employee_id)?.name)}`}<small>${r.source === 'default' ? '套用預設額度' : r.mode === 'annual_ledger' ? '年資特休權利帳' : '個人額度'}</small></td>` : ''}
         <td>${leEscape(types.find((t) => t.id === r.leave_type_id)?.name || state.dashboard?.leave?.leaveTypes?.find((t) => t.id === r.leave_type_id)?.name || r.leave_type_id)}<small>${dayLabel(r)}</small></td>
         <td>${r.year}</td><td>${leNumber(r.grantHours)}</td><td>${leNumber(r.carryHours)}</td><td>${leNumber(r.adjustmentHours)}${r.mode === 'annual_ledger' ? '<small>含結算扣除</small>' : ''}</td><td>${leNumber(r.usedHours)}</td><td>${leNumber(r.heldHours)}</td>
-        <td class="${leUsableHours(r) < 0 ? 'le-warning' : ''}">${leNumber(leUsableHours(r))}${leUsableBasis(r)}</td><td>${leNumber(leUsableDays(r))}</td><td>${leExpiredHours(r)}</td><td>${leEscape(r.accounting_start)}<small>${r.mode === 'annual_ledger' ? '年資特休權利帳' : r.mode === 'default' ? '預設全年額度' : r.mode === 'remaining' ? '期中剩餘額度' : '全年總額'}</small></td>${preview ? `<td class="le-reason">${leEscape(r.reason)}</td>` : ''}</tr>
+        <td class="${leUsableHours(r) < 0 ? 'le-warning' : ''}">${leNumber(leUsableHours(r))}${leUsableBasis(r)}${typeof renderAnnualAdvanceNotices === 'function' ? renderAnnualAdvanceNotices(r.advanceNotice, people.length > 0 && !preview) : ''}</td><td>${leNumber(leUsableDays(r))}</td><td>${leExpiredHours(r)}</td><td>${leEscape(r.accounting_start)}<small>${r.mode === 'annual_ledger' ? '年資特休權利帳' : r.mode === 'default' ? '預設全年額度' : r.mode === 'remaining' ? '期中剩餘額度' : '全年總額'}</small></td>${preview ? `<td class="le-reason">${leEscape(r.reason)}</td>` : ''}</tr>
         ${r.warnings?.length ? `<tr><td colspan="${(people.length ? 12 : 11) + (preview ? 1 : 0)}" class="le-warning">${r.warnings.map(leEscape).join('<br>')}</td></tr>` : ''}`).join('')}</tbody></table></div>`;
     if (people.length || preview) return table;
     return `<h4>${rows[0].year} 年假別餘額</h4>${scopeNote}<table class="le-table le-own-table"><thead><tr><th>假別</th><th>可用</th><th>到期未結</th><th>已核准</th><th>預占</th></tr></thead><tbody>${rows.map((r) => `<tr>
         <td>${leEscape(typeName(r))}<small>${dayLabel(r)}</small></td>
-        <td class="${leUsableHours(r) < 0 || leUsableHours(r) == null ? 'le-warning' : ''}">${leNumber(leUsableHours(r))}${leUsableHours(r) == null ? '' : ' 小時'}<small>${leUsableDays(r) == null ? '需管理者確認' : `${leNumber(leUsableDays(r))} 天`}</small>${leUsableBasis(r)}</td>
+        <td class="${leUsableHours(r) < 0 || leUsableHours(r) == null ? 'le-warning' : ''}">${leNumber(leUsableHours(r))}${leUsableHours(r) == null ? '' : ' 小時'}<small>${leUsableDays(r) == null ? '需管理者確認' : `${leNumber(leUsableDays(r))} 天`}</small>${leUsableBasis(r)}${typeof renderAnnualAdvanceNotices === 'function' ? renderAnnualAdvanceNotices(r.advanceNotice, false) : ''}</td>
         <td>${leExpiredHours(r)}${r.expiredHours == null ? '' : ' 小時'}<small>到期帳面餘額待結算，不列可用</small></td><td>${leNumber(r.usedHours)} 小時</td><td>${leNumber(r.heldHours)} 小時</td></tr>`).join('')}</tbody></table><details class="le-own-details"><summary>額度明細</summary>${table}</details>`;
 }
 function leDefaultForm(data, type) {

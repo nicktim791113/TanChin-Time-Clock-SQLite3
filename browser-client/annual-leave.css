@@ -58,3 +58,16 @@
 .al-workspace [aria-busy="true"] { opacity: .65; }
 @media (max-width: 900px) { .al-form-grid { grid-template-columns: repeat(2,minmax(0,1fr)); } .al-person-list { grid-template-columns: repeat(2,minmax(0,1fr)); } }
 @media (max-width: 600px) { .al-card,.al-preview,.al-empty { padding: 13px; } .al-form-grid,.al-facts { grid-template-columns: 1fr; } .al-stats { grid-template-columns: repeat(2,minmax(0,1fr)); } .al-person-list { grid-template-columns: 1fr; } .al-tabs button { flex: 1 1 auto; padding: 9px; } .al-header .al-actions,.al-actions > button { flex: 1 1 100%; } .al-table th,.al-table td { padding: 9px; } }
+.al-advance-note, .al-advance-review {
+    border: 1px solid #d6a351;
+    border-left: 4px solid #b77718;
+    background: #fffbef;
+    border-radius: 8px;
+    padding: 14px;
+    margin: 16px 0;
+    line-height: 1.7;
+}
+.al-advance-review h5 { margin: 0 0 8px; font-size: 15px; }
+.al-advance-check { padding: 12px; border: 1px solid #d6a351; border-radius: 7px; line-height: 1.7; }
+.al-auto-source { margin-top: 9px; padding-top: 7px; border-top: 1px solid #dbe3ea; line-height: 1.7; }
+@media (max-width: 680px) { .al-advance-review textarea { width: 100%; box-sizing: border-box; } .al-advance-check { align-items: flex-start; } }

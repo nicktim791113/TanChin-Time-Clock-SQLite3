@@ -26,11 +26,14 @@ function forecastWorkbook({ year, today, rows }) {
               (['', '一', '二', '三', '四', '五', '六', '七', '八', '九', '十'][Number(key.slice(1))] || key.slice(1)) +
               '年';
     const title = (label) => [label + '（天）', label + '（小時）'];
+    const hasAdvance = rows.some((row) => row.sources.some((source) => source.yearGrantMode === 'january_advance'));
     const overview = [];
     const details = [];
     for (const row of rows) {
         const identity = [text(row.employeeId), text(row.name), text(row.department)];
-        const dates = row.sources.filter((s) => !s.prior).map((s) => s.acquisitionDate);
+        const dates = row.sources
+            .filter((s) => !s.prior && s.status !== 'ineligible_after_leave')
+            .map((s) => s.acquisitionDate);
         overview.push([
             ...identity,
             ...pair(row.annual),
@@ -49,17 +52,46 @@ function forecastWorkbook({ year, today, rows }) {
                     .map((s) => s.acquisitionDate)
                     .join('、')
             ),
+            ...(hasAdvance
+                ? [
+                      text(row.sources.map((s) => s.availableFrom || s.acquisitionDate).join('、')),
+                      text(dates.join('、')),
+                  ]
+                : []),
         ]);
         for (const source of row.sources) {
             details.push([
                 ...identity,
                 text(source.acquisitionDate),
                 text(tier(source.eventKey)),
-                text(source.prior ? '前期取得，分配至本年' : '本年取得'),
+                text(
+                    source.status === 'ineligible_after_leave'
+                        ? '法定日前離職，預給須另核，未算已取得'
+                        : source.prior
+                          ? '前期取得，分配至本年'
+                          : source.availableFrom < source.acquisitionDate
+                            ? source.posted
+                                ? '已在元旦預發，法定權利於週年成就'
+                                : '預計元旦預發（尚未入帳）'
+                            : '本年取得'
+                ),
                 ...pair(source.full),
                 ...pair(source.allocated),
                 text(source.policyLabel),
                 text(row.basis),
+                ...(hasAdvance
+                    ? [
+                          text(source.availableFrom || source.acquisitionDate),
+                          text(
+                              source.yearGrantMode !== 'january_advance'
+                                  ? '原制度'
+                                  : source.availableFrom < source.acquisitionDate
+                                    ? '元旦預給'
+                                    : '資格當日整筆給假'
+                          ),
+                          text(source.acquisitionDate),
+                      ]
+                    : []),
             ]);
         }
     }
@@ -96,13 +128,14 @@ function forecastWorkbook({ year, today, rows }) {
             '預估依據',
             '提醒',
             '分攤到本年的前期取得日期',
+            ...(hasAdvance ? ['本年可用／預給日期', '本年法定取得日期'] : []),
         ],
         overview,
-        [14, 16, 18, 21, 23, 31, 26, 28, 21, 23, 16, 16, 16, 48, 65, 78, 33]
+        [14, 16, 18, 21, 23, 31, 26, 28, 21, 23, 16, 16, 16, 48, 65, 78, 33, ...(hasAdvance ? [31, 31] : [])]
     );
     append(
         '逐人取得日期明細',
-        '按原取得日列出本次任職的各筆來源。前期來源只計入本年分攤。無來源者請看全員表的依據與提醒。',
+        '法定取得日與公司可用／預給日分開。元旦預給不是提前取得法定權利；法定日前離職另核。舊帳來源須另行核對。',
         [
             '工號',
             '姓名',
@@ -114,9 +147,10 @@ function forecastWorkbook({ year, today, rows }) {
             ...title('本年配置原值'),
             '來源制度',
             '預估依據',
+            ...(hasAdvance ? ['可用／預給日期', '年度給假方式', '法定取得日期'] : []),
         ],
         details,
-        [14, 16, 18, 16, 16, 26, 21, 23, 21, 23, 48, 65]
+        [14, 16, 18, 16, 16, 26, 21, 23, 21, 23, 48, 65, ...(hasAdvance ? [16, 20, 16] : [])]
     );
     return XLSX.write(book, { type: 'buffer', bookType: 'xlsx', compression: true });
 }

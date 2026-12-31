@@ -29,3 +29,30 @@
     .department-review-confirmation { padding: 10px; }
     .department-review-confirm-buttons { justify-content: flex-start; gap: 8px; }
 }
+.annual-advance-notice {
+    display: block;
+    margin: 8px 0;
+    padding: 9px 11px;
+    border: 1px solid #91b7c8;
+    border-inline-start: 4px solid #27758a;
+    border-radius: 6px;
+    background: #edf7fa;
+    color: #164e63;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    text-align: start;
+    line-height: 1.6;
+    font-size: 13px;
+    min-width: 0;
+}
+.annual-advance-notice-year { display: block; font-size: 12px; margin-bottom: 3px; }
+.annual-advance-notice strong { display: block; font-weight: 600; }
+.annual-advance-notice p { margin: 5px 0 0; }
+.annual-advance-notice-warning { border-color: #c45131; border-inline-start-color: #b43219; background: #fff0e9; color: #922b15; }
+.annual-advance-notice-warning p { font-weight: 700; }
+.rc-compact-table .rc-advance-row > td { border-bottom: 0; padding-bottom: 0; }
+.rc-advance-content { position: sticky; left: 6px; width: min(100%, calc(100vw - 76px)); text-align: start; }
+.rc-advance-content .annual-advance-notice { margin: 4px 0; }
+.rc-advance-content .annual-advance-notice-year { display: inline-block; margin: 0 8px 0 0; }
+.rc-advance-content .annual-advance-notice strong { display: inline; }
+.le-table .annual-advance-notice, .al-table .annual-advance-notice { min-width: 144px; }

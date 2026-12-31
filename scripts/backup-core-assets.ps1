@@ -164,6 +164,7 @@ $projectFiles = @(
     "annual-leave-calculator.js",
     "annual-leave-store.js",
     "annual-leave-automation.js",
+    "annual-leave-review-notices.js",
     "annual-leave-employment.js",
     "annual-leave-report.js",
     "annual-leave-forecast.js",
