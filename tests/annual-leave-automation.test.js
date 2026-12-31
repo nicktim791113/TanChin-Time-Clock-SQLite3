@@ -377,7 +377,7 @@ test('automation HTTP routes require both real policy/grant permissions and bind
         return { status: response.status, data: await response.json() };
     };
     for (const token of ['policy', 'grant', 'fake', 'simulate'])
-        for (const route of ['automation-preview', 'automation-confirm', 'automation-export', 'automation-pause'])
+        for (const route of ['automation-preview', 'automation-confirm', 'automation-export', 'automation-pause', 'automation-schedule', 'automation-cancel'])
             assert.equal((await call(route, f.body(), token)).status, 403, `${token} ${route}`);
     for (const token of ['policy', 'grant', 'both', 'fake', 'simulate']) {
         assert.equal(
@@ -562,4 +562,210 @@ test('automatic start preserves the confirmed special half-year mode and never r
     f.store.automation.tick();
     eq(f.store.balances(['E001'], 2027)[0].exact.grantHours, '98/3');
     eq(f.store.balances(['E001'], 2028)[0].exact.grantHours, '70/3');
+});
+
+function january(t, employees) {
+    const f = isolated(t, employees);
+    const revise = () =>
+        f.store.reviseUnusedPolicy(
+            {
+                ...f.policy,
+                policyId: f.policy.id,
+                revision: f.store.revision(),
+                yearGrantMode: 'january_advance',
+                halfYearMode: 'full_at_acquisition_year_end',
+                confirm: true,
+                confirmUnusedRevision: true,
+                confirmAnnualLeave: true,
+            },
+            audit
+        );
+    revise();
+    const preview = (extra = {}) => f.preview({ priorCashout: true, ...extra });
+    const accept = (p) => ({ token: p.token, priorCashout: true, confirm: true });
+    const reserve = (p = preview()) => f.store.automation.schedule(accept(p), audit, ctx);
+    const cancel = (revision = f.store.revision()) => f.store.automation.cancel({ confirm: true, revision }, audit);
+    const daily = () => f.store.automation.tick({ daily: true });
+    const log = () =>
+        f.sql
+            .prepare('SELECT data_json FROM qa_auto_audit ORDER BY rowid')
+            .all()
+            .map((r) => JSON.parse(r.data_json));
+    return { f, revise, preview, reserve, accept, cancel, daily, log };
+}
+
+test('manual default, opt-in only after a current preview, cancellation and fresh consent are durable', (t) => {
+    const { f, preview, reserve, accept, cancel, daily, log } = january(t);
+    const initial = f.snapshot(),
+        p = preview(),
+        api = f.store.automation;
+    assert.equal(p.canSchedule, true);
+    assert.equal(p.canConfirm, false);
+    assert.equal(api.status().config, null);
+    assert.equal(daily(), null);
+    assert.throws(() => api.confirm(accept(p), audit, ctx), /尚未/);
+    assert.throws(() => api.schedule({ ...accept(p), confirm: false }, audit, ctx), /確認/);
+    assert.throws(
+        () => api.schedule({ ...accept(p), priorCashout: false, settled: true, priorFullSettled: true }, audit, ctx),
+        /折現/
+    );
+    assert.throws(() => api.schedule(accept(p), audit, { ...ctx, sessionKey: 'other' }), /過期/);
+    assert.throws(() => reserve(f.preview()), /僅可/);
+    assert.throws(() => reserve(preview({ exclude: ['E001'] })), /沒有/);
+    assert.deepEqual(f.snapshot(), initial);
+    f.advance(900001);
+    assert.throws(() => reserve(p), /過期/);
+    const next = preview(),
+        replay = preview();
+    assert.equal(reserve(next).start, '2027-01-01');
+    assert.throws(() => reserve(next), /過期/);
+    assert.throws(() => preview(), /已有預約/);
+    assert.throws(() => cancel('stale'), /重新整理/);
+    assert.throws(() => api.cancel({ revision: f.store.revision(), confirm: false }, audit), /重新整理/);
+    assert.equal(api.status().config.enabled, false);
+    assert.equal(api.status().config.scheduled, true);
+    assert.equal(api.status().config.lastRun, '');
+    assert.equal(api.tick(), null);
+    const after = f.snapshot();
+    for (const table in initial)
+        if (!['annual_leave_automation', 'qa_auto_audit'].includes(table))
+            assert.deepEqual(after[table], initial[table], table);
+    cancel();
+    assert.throws(() => reserve(replay), /過期/);
+    assert.equal(f.restart().automation.status().config, null);
+    assert.throws(() => cancel(), /重新整理/);
+    assert.deepEqual(
+        log()
+            .slice(-2)
+            .map((r) => r.action),
+        ['annual_leave_auto_schedule', 'annual_leave_auto_cancel']
+    );
+    f.setDate('2027-01-01');
+    assert.equal(daily(), null);
+    const sameDay = preview();
+    assert.equal(sameDay.canSchedule, false);
+    assert.equal(sameDay.canConfirm, true);
+    assert.throws(() => reserve(sameDay), /僅可/);
+    assert.equal(f.snapshot().annual_leave_accounts.length, 0);
+    f.store.automation.confirm(accept(sameDay), audit, ctx);
+    assert.equal(f.snapshot().annual_leave_grant_lots.length, 1);
+    assert.equal(log().at(-1).after_data.settled, undefined);
+    assert.equal(f.store.automation.status().config.priorFullSettled, undefined);
+});
+
+test('Taipei midnight rechecks the roster, exclusion and fresh daily charges, even after restart', (t) => {
+    const { f, preview, reserve, cancel, daily, log } = january(
+        t,
+        Array.from({ length: 5 }, (_, i) => ({
+            id: 'E' + i,
+            name: '合成' + i,
+            hire_date: '2025-02-20',
+        }))
+    );
+    const p = preview({ exclude: ['E4'] });
+    assert.equal(p.count, 4);
+    assert.equal(p.rows[0].available, 80);
+    reserve(p);
+    f.sql.exec(
+        "UPDATE employees SET hire_date='2024-02-20' WHERE id='E1'; UPDATE employees SET termination_date='2026-12-31' WHERE id='E2'"
+    );
+    const request = (id, dates, status) =>
+        f.db.createLeaveRequest({
+            id,
+            employee_id: 'E0',
+            leave_type_id: 'annual',
+            start_at: Date.parse(dates[0] + 'T09:00:00+08:00'),
+            end_at: Date.parse(dates.at(-1) + 'T12:00:00+08:00'),
+            duration_hours: dates.length * 3,
+            explicit_duration_hours: dates.length * 3,
+            daily_hours: dates.map((date) => ({ date, hours: 3 })),
+            status,
+            supervisor_id: 'E3',
+            approval_mode: 'admin_paper_approved',
+            reason: '合成',
+            created_at: Date.now(),
+            updated_at: Date.now(),
+        });
+    request('mixed', ['2026-12-31', '2027-01-04'], 'pending_admin');
+    request('future', ['2027-01-05'], 'approved');
+    const before = f.snapshot();
+    const st = f.restart().automation;
+    assert.match(st.status().priorReminders[0].warning, /2026 年 3 小時/);
+    f.setDate('2026-12-31');
+    f.advance(12 * 3600000 - 1);
+    assert.equal(st.tick(), null);
+    assert.equal(daily(), null);
+    assert.deepEqual(before, f.snapshot());
+    f.advance(1);
+    assert.throws(() => cancel(), /已到/);
+    const activation = daily();
+    assert.equal(activation.count, 2, JSON.stringify(activation.rows));
+    assert.equal(activation.addedLots, 2);
+    assert.match(activation.rows[1].warning, /任職段/);
+    assert.match(activation.rows[2].warning, /離職/);
+    assert.match(activation.rows[4].warning, /指定/);
+    const state = st.status();
+    assert.equal(state.config.enabled, true);
+    assert.equal(state.config.scheduled, false);
+    assert.equal(state.config.activatedOn, '2027-01-01');
+    assert.equal(state.config.lastRun, '2027-01-01');
+    assert.equal(state.config.scheduledBy, ctx.actorId);
+    assert.equal(state.priorReminders.length, 1);
+    assert.deepEqual(f.snapshot().leave_requests, before.leave_requests);
+    const balance = () => f.store.balances(['E0'], 2027)[0];
+    assert.equal(balance().heldHours, 3);
+    assert.equal(balance().usedHours, 3);
+    assert.equal(balance().usableHours, 74);
+    assert.equal(daily(), null);
+    assert.equal(f.restart().automation.tick().addedLots, 0);
+    f.sql.exec("UPDATE leave_requests SET status='approved' WHERE id='mixed'");
+    assert.deepEqual(f.store.automation.status().priorReminders, []);
+    assert.equal(balance().heldHours, 0);
+    assert.equal(balance().usedHours, 6);
+    assert.equal(balance().usableHours, 74);
+    f.setDate('2027-02-20');
+    assert.equal(daily().addedLots, 0);
+    assert.equal(f.snapshot().annual_leave_grant_lots.length, 2);
+    assert.equal(f.snapshot().annual_leave_batches.length, 1);
+    assert.equal(log().filter((r) => r.action === 'annual_leave_auto_start').length, 1);
+    assert.equal(log().find((r) => r.action === 'annual_leave_auto_start').actor_id, 'annual-scheduler');
+});
+
+test('missed activation catches up on restart, commits atomically, retries once without issuing duplicates', (t) => {
+    const { f, reserve, daily, log } = january(t, [{ id: 'E001', name: '合成到期', hire_date: '2026-07-09' }]);
+    reserve();
+    f.setDate('2027-07-10');
+    f.restart();
+    f.sql.exec(
+        "CREATE TRIGGER deny_activation BEFORE INSERT ON qa_auto_audit WHEN json_extract(NEW.data_json,'$.action')='annual_leave_auto_start' BEGIN SELECT RAISE(ABORT,'qa rollback'); END"
+    );
+    const before = f.snapshot();
+    assert.match(daily().error, /未完成/);
+    assert.deepEqual(f.snapshot(), before);
+    f.sql.exec('DROP TRIGGER deny_activation');
+    assert.equal(f.restart().automation.tick().addedLots, 2);
+    assert.equal(f.store.automation.status().config.activatedOn, '2027-07-10');
+    assert.equal(f.store.balances(['E001'], 2027)[0].grantHours, 80);
+    assert.equal(daily(), null);
+    assert.equal(f.restart().automation.tick().addedLots, 0);
+    assert.equal(log().filter((x) => x.action === 'annual_leave_auto_start').length, 1);
+    assert.equal(f.snapshot().annual_leave_batches.length, 1);
+});
+
+test('a revised policy or disabled leave type never silently changes a scheduled authorization', (t) => {
+    const { f, revise, reserve, daily, cancel } = january(t);
+    reserve();
+    f.sql.exec("UPDATE leave_types SET enabled=0 WHERE id='annual'");
+    assert.match(f.store.automation.status().config.scheduleIssue, /制度或假別/);
+    f.sql.exec("UPDATE leave_types SET enabled=1 WHERE id='annual'");
+    revise();
+    f.setDate('2027-01-01');
+    const before = f.snapshot();
+    assert.match(daily().error, /制度或假別/);
+    assert.deepEqual(f.snapshot(), before);
+    assert.equal(f.store.automation.status().config.enabled, false);
+    assert.equal(f.store.automation.status().config.scheduled, true);
+    cancel();
+    assert.equal(daily(), null);
+    assert.equal(f.store.automation.status().config, null);
 });

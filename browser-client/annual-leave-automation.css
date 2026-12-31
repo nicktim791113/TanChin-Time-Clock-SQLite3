@@ -103,3 +103,9 @@
         display: none !important;
     }
 }
+.ala-status { font-weight: 650; }
+.ala-manual-note { padding: 12px 15px; border: 1px solid #c2d1dc; border-radius: 7px; background: #f4f7fa; }
+.ala-prior-reminders { padding: 13px 16px; border: 1px solid #d8ad6e; border-inline-start: 4px solid #ad701b; border-radius: 7px; background: #fff8e9; }
+.ala-prior-reminders h5 { font-size: 15px; margin: 0 0 7px; }
+.ala-prior-reminders p + p { margin-top: 8px; }
+.ala [data-ala-mode] { width: 100%; max-width: 540px; min-height: 44px; }

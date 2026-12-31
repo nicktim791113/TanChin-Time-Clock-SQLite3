@@ -172,6 +172,17 @@ function attachAnnualLeaveRoutes(server, { db, requireSession, hasPermission, au
         notify(request);
         response.json({success:true,...result,message:'已啟用自動給假，本次納入 '+result.count+' 人，新增 '+result.addedLots+' 筆資格。'});
     }));
+    server.post(root+'/automation-schedule',requireSession,...canAutomate,handle((request,response)=>{
+        const body=requestBody(request);
+        const result=store().automation.schedule({...body,token:body.previewToken},auditFor(request),requestContext(request));
+        notify(request);
+        response.json({success:true,...result,message:'已預約 '+result.start+'（台北時間）自動啟用，尚未給假。'});
+    }));
+    server.post(root+'/automation-cancel',requireSession,...canAutomate,handle((request,response)=>{
+        store().automation.cancel(requestBody(request),auditFor(request));
+        notify(request);
+        response.json({success:true,message:'已取消預約，恢復手動啟用。'});
+    }));
     server.post(root+'/automation-pause',requireSession,...canAutomate,handle((request,response)=>{
         store().automation.pause(requestBody(request),auditFor(request));notify(request);
         response.json({success:true,message:'已暫停自動給假，原始額度與請假明細保留。'});

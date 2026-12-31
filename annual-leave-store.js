@@ -512,8 +512,64 @@ function createAnnualLeaveStore(sql, addAuditLog, options = {}) {
                 { code: 'SERVICE_VERSION_HOURS', message: advance(policy) ? '預給按可用日工時，法定日有異動請核對差額。' : '來源日數乘取得日適用正常工時；跨版本不得用最新工時覆寫過往權利。', mixedDayHours: all.mixedDayHours }
             ]) };
     }
+    // Historical pending demand is a cashout reconciliation reminder, not a new-year debit.
+    // Only validated daily charges from the current employment contribute to the reminder.
+    function priorPending(person, leaveTypeId, start) {
+        const empty = { warning: '', issue: '' };
+        try {
+            if (!person?.id) return empty;
+            const requests = sql.prepare("SELECT id,start_at,end_at,duration_hours FROM leave_requests WHERE employee_id=? AND leave_type_id=? AND created_at>? AND status IN ('pending_supervisor','pending_admin') ORDER BY start_at,id")
+                .all(person.id, leaveTypeId, employeeEpoch(person.id));
+            if (!requests.length) return empty;
+            const cutoff = date(start);
+            const relevant = requests.filter(request => !Number.isFinite(request.start_at) || taipeiDay(request.start_at) < cutoff);
+            if (!relevant.length) return empty;
+            const hire = date(person.hire_date), last = person.leave_date || person.termination_date || '';
+            if (last) date(last);
+            const totals = new Map();
+            const issue = message => ({ warning: '', issue: `${person.id} 舊年度待審資料需核對：${message}` });
+            for (const request of relevant) {
+                if (!Number.isFinite(request.start_at) || !Number.isFinite(request.end_at) || request.end_at <= request.start_at)
+                    return issue('請假起迄時間無效，不能可靠分年度。');
+                const first = taipeiDay(request.start_at), finish = taipeiDay(request.end_at - 1);
+                // An entirely older employment is retained but never inspected as this segment's cashout.
+                if (finish < hire || (last && first > last)) continue;
+                if (first >= cutoff) continue;
+                if (first < hire || (last && finish > last)) return issue('請假跨越本次任職邊界，不能併入本段或新年。');
+                const hours = Number(request.duration_hours), expected = Math.round(hours * 100);
+                if (!(hours > 0) || !Number.isFinite(hours) || !Number.isSafeInteger(expected) || Math.abs(hours * 100 - expected) > 1e-6)
+                    return issue('請假總時數無效，不能可靠分年度。');
+                let charges = sql.prepare('SELECT date,units FROM leave_entitlement_charges WHERE request_id=? ORDER BY date').all(request.id);
+                if (!charges.length) {
+                    if (first !== finish && !(finish < cutoff && first.slice(0, 4) === finish.slice(0, 4))) return issue('跨年請假缺少實際每日分攤，請先完成每日扣抵核對。');
+                    charges = [{ date: first, units: expected }];
+                }
+                let actual = 0;
+                for (const charge of charges) {
+                    date(charge.date);
+                    if (!Number.isSafeInteger(charge.units) || charge.units <= 0 || charge.date < first || charge.date > finish)
+                        return issue('每日分攤日期或時數不符原單，不能可靠核對。');
+                    if (charge.date < hire || (last && charge.date > last)) return issue('每日分攤超出本次任職範圍。');
+                    actual += charge.units;
+                }
+                if (!Number.isSafeInteger(actual) || actual !== expected) return issue('每日分攤合計不符原單總時數。');
+                for (const charge of charges.filter(row => row.date < cutoff)) {
+                    const y = charge.date.slice(0, 4);
+                    totals.set(y, add(totals.get(y) || '0', div(String(charge.units), '100')));
+                }
+            }
+            if (!totals.size) return empty;
+            const detail = [...totals].sort(([a], [b]) => a.localeCompare(b)).map(([y, h]) => `${y} 年 ${h.decimal} 小時`).join('、');
+            return { warning: `${person.id} 舊年度特休待審：${detail}；需核對折現時數，不代表已結清或已付款，舊年部分不扣新年額度。`, issue: '' };
+        } catch {
+            return { warning: '', issue: `${person?.id || ''} 舊年度待審資料格式不完整，請先核對任職、日期及每日分攤。` };
+        }
+    }
+    const priorCashoutAuto = (body, policy) => body[systemTask] === true && body.priorCashout === true && advance(policy);
     function advanceBlock(person, policy, service, oldAccount, body, y) {
         const start = policy.effectiveFrom, cutover = service.cutoverDate;
+        const cashout = priorCashoutAuto(body, policy);
+        if (cashout) { const pending = priorPending(person, policy.leaveTypeId, cutover); if (pending.issue) return pending.issue; }
         if (start > y + '-01-01') return '本年度元旦尚未適用此預給制度。';
         if (oldAccount) {
             if (!advance(oldAccount) || oldAccount.employmentHireDate !== person.hire_date)
@@ -522,13 +578,13 @@ function createAnnualLeaveStore(sql, addAuditLog, options = {}) {
         }
         if (cutover < start || (cutover > person.hire_date && !cutover.endsWith('-01-01')))
             return '首次預給請由制度生效後的元旦接管，新進人員由到職日起算。請另行核對原有期間。';
-        if (cutover > person.hire_date && body.priorFullSettled !== true)
+        if (cutover > person.hire_date && body.priorFullSettled !== true && !cashout)
             return '請先確認接管前確已整筆給假、全部結清且無遞延，沒有建帳不等於已結清。';
         if (cmp(service.openingHours || '0', '0') !== 0 || service.openingHalfYearOnly)
             return '有期初餘額或舊來源，須另行對帳，不能疊加元旦預給。';
         if (legacyRows(person.id, policy.leaveTypeId).length)
             return '已有人工特休額度，請另行核對，未覆寫原帳。';
-        if (sql.prepare("SELECT 1 FROM leave_requests WHERE employee_id=? AND leave_type_id=? AND status IN ('pending_supervisor','pending_admin') AND start_at<?")
+        if (!cashout && sql.prepare("SELECT 1 FROM leave_requests WHERE employee_id=? AND leave_type_id=? AND status IN ('pending_supervisor','pending_admin') AND start_at<?")
             .get(person.id, policy.leaveTypeId, Date.parse(cutover + 'T00:00:00+08:00')))
             return '接管前仍有待審特休或跨年待審，請先核對並處理。';
         return '';
@@ -554,6 +610,7 @@ function createAnnualLeaveStore(sql, addAuditLog, options = {}) {
             if (advance(policy)) {
                 const issue = advanceBlock(person, policy, service, oldAccount, body, y);
                 if (issue) { row.warnings.push(issue); return row; }
+                if (priorCashoutAuto(body, policy)) { const pending = priorPending(person, policy.leaveTypeId, service.cutoverDate); if (pending.warning) row.warnings.push(pending.warning); }
             }
             if ((advance(policy) || advance(nextPolicy)) && nextPolicy && nextPolicy.effectiveFrom <= y + '-01-01') {
                 row.warnings.push('本年度已有新版制度，請改選元旦有效的版本。'); return row;
@@ -645,7 +702,7 @@ function createAnnualLeaveStore(sql, addAuditLog, options = {}) {
                 row.warnings.push('本年額度已可預給，法定資格須至週年仍在職才取得，週年不會重發。');
             if (calculation.sourceLots.some((l) => l.status === 'projected' && (!advance(policy) || l.availableFrom > asOf))) row.warnings.push('未到資格日的部分只列預估，不列入本次給假。');
             if (calculation.sourceLots.some((l) => l.acquisitionDate < service.cutoverDate)) row.warnings.push('接管前已取得來源不重複發給，請依已核對的接管剩餘額度追溯。');
-            plans.push({ person, service, policy, accountId, oldAccount, lotPlans, rounding, opening, calculation, priorFullSettled: body.priorFullSettled === true });
+            plans.push({ person, service, policy, accountId, oldAccount, lotPlans, rounding, opening, calculation, priorFullSettled: body.priorFullSettled === true, priorCashout: priorCashoutAuto(body, policy) });
             return row;
         });
         return { kind: 'grant', year: y, asOf, reason: why, rows, plans, blocked: rows.some((r) => r.status === 'blocked') };
@@ -754,7 +811,7 @@ function createAnnualLeaveStore(sql, addAuditLog, options = {}) {
                 const openingTerms = serviceVersionAt(p.service, p.service.cutoverDate);
                 const account = { employeeId: p.person.id, leaveTypeId: p.policy.leaveTypeId, dayHours: openingTerms.dayHours, period: p.policy.period,
                     cutoverDate: p.service.cutoverDate, employmentHireDate: p.service.hireDate, employeeEpoch: employeeEpoch(p.person.id), serviceSnapshot: p.service,
-                    ...(advance(p.policy) ? { yearGrantMode: p.policy.yearGrantMode, priorFullSettled: p.priorFullSettled, initialPolicyId: p.policy.id } : {}),
+                    ...(advance(p.policy) ? { yearGrantMode: p.policy.yearGrantMode, priorFullSettled: p.priorFullSettled, ...(p.priorCashout ? { priorCashout: true } : {}), initialPolicyId: p.policy.id } : {}),
                     legacySnapshot: legacyRows(p.person.id, p.policy.leaveTypeId), createdAt: now() };
                 sql.prepare('INSERT INTO annual_leave_accounts VALUES (?,?,?,?,?,?)').run(accountId, p.person.id, p.policy.leaveTypeId, 1, json(account), now());
                 if (p.opening) addAllocation(accountId, null, Number(p.service.cutoverDate.slice(0, 4)), { kind: 'opening', hours: p.service.openingHours,
@@ -950,7 +1007,7 @@ function createAnnualLeaveStore(sql, addAuditLog, options = {}) {
             employmentHistory: sql.prepare('SELECT DISTINCT employee_id AS employeeId FROM annual_leave_employment_history').all()
         };
     });
-    const store = { state, forecastInputs, revision, today, policies, savePolicy, reviseUnusedPolicy, saveService, rehire, assertRoster: employment.assertRoster, employeeView, balances: balanceRows, reconcile, removeEmployees,
+    const store = { state, priorPending, forecastInputs, revision, today, policies, savePolicy, reviseUnusedPolicy, saveService, rehire, assertRoster: employment.assertRoster, employeeView, balances: balanceRows, reconcile, removeEmployees,
         isPriorEmploymentGrant: (employeeId, typeId, requestedYear) => employment.history(employeeId).some((h) => h.rehireDate < `${Number(requestedYear) + 1}-01-01` && (h.accounts.some((v) => v.account.leaveTypeId === typeId) || h.legacyEntitlements?.some((r) => r.leave_type_id === typeId) || typeId === 'annual')),
         isManaged: (employeeId, typeId, requestedYear) => accounts().some((a) => a.employeeId === employeeId && a.leaveTypeId === typeId && a.cutoverDate < `${Number(requestedYear) + 1}-01-01`) || employment.history(employeeId).some((h) => h.rehireDate < `${Number(requestedYear) + 1}-01-01` && (h.accounts.some((v) => v.account.leaveTypeId === typeId) || h.legacyEntitlements?.some((r) => r.leave_type_id === typeId) || typeId === 'annual')),
         grantPreview: (body, ctx) => preview('grant', body, ctx), grantConfirm: (body, audit, ctx) => confirm('grant', body, audit, ctx),

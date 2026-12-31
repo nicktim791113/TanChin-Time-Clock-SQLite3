@@ -38,13 +38,34 @@ function createAnnualLeaveAutomation({
         const row = sql.prepare('SELECT * FROM annual_leave_automation WHERE id=1').get();
         return row ? { ...JSON.parse(row.config), lastRun: row.last_run } : null;
     };
-    const status = () => ({
-        config: config(),
-        rows: sql
-            .prepare('SELECT result FROM annual_leave_auto_status ORDER BY employee_id')
-            .all()
-            .map((r) => JSON.parse(r.result)),
-    });
+    const cashout = (cfg) => advance(cfg) && cfg.priorCashout === true;
+    const combine = (...parts) => parts.filter(Boolean).join('；');
+    function prior(person, cfg) {
+        return cashout(cfg) ? store.priorPending(person, cfg.leaveTypeId, cfg.start) : {};
+    }
+    function scheduleIssue(cfg) {
+        if (!cfg?.scheduled) return '';
+        const policy = linked(cfg.leaveTypeId).filter((p) => p.effectiveFrom <= cfg.start).at(-1);
+        const type = sql.prepare('SELECT enabled,deducts_balance FROM leave_types WHERE id=?').get(cfg.leaveTypeId);
+        if (!cashout(cfg) || !policy || policy.id !== cfg.policyId || hash(policy) !== cfg.policyHash ||
+            !type?.enabled || !type.deducts_balance)
+            return '預約制度或假別已變更，未啟用。請取消預約並重新試算。';
+        return '';
+    }
+    function status() {
+        const cfg = config();
+        const rows = sql.prepare('SELECT result FROM annual_leave_auto_status ORDER BY employee_id')
+            .all().map((r) => JSON.parse(r.result));
+        if (!cashout(cfg)) return { config: cfg, rows };
+        // Pending requests may change between daily runs. Never replay yesterday's reminder.
+        const priorReminders = [];
+        for (const person of staff()) {
+            const { warning, issue } = prior(person, cfg);
+            if (warning || issue) priorReminders.push({ employeeId: person.id, warning: combine(warning, issue) });
+        }
+        if (cfg.scheduled) cfg.scheduleIssue = scheduleIssue(cfg);
+        return { config: cfg, rows, priorReminders };
+    }
     const confirmations = new Map();
     const revision = () => hash([store.revision(), config(), today()]);
     const linked = (type) => store.policies().filter((p) => p.leaveTypeId === type);
@@ -62,6 +83,7 @@ function createAnnualLeaveAutomation({
                 .at(-1)?.id !== policy.id
         )
             fail('請選擇當年元旦有效的最新版本。');
+        if (old?.scheduled) fail('已有預約，請先取消預約再變更設定。', 409);
         if (old && (old.start !== start || old.policyId !== policy.id))
             fail('啟用後不能更改起始年度或原制度。請保留既有帳務。', 409);
         const hours = String(body.dayHours || '').trim();
@@ -76,13 +98,14 @@ function createAnnualLeaveAutomation({
             start,
             policyId: policy.id,
             ...(advance(policy) ? { yearGrantMode: policy.yearGrantMode } : {}),
+            ...(advance(policy) && (old ? old.priorCashout : body.priorCashout) === true ? { priorCashout: true } : {}),
             leaveTypeId: policy.leaveTypeId,
             dayHours: String(Number(hours)),
             exclude: [...new Set(body.exclude)].sort(),
             enabled: true,
         };
     }
-    function classify(person, service, account, cfg, asOf) {
+    function classify(person, service, account, cfg, asOf, pending) {
         if (cfg.exclude.includes(person.id)) return '已指定另行核對，暫停自動給假';
         if (!person.name?.trim() || /^(空白|停用)$/.test(person.name.trim())) return '空白或停用工號';
         if (!person.hire_date) return '缺到職日期';
@@ -96,9 +119,6 @@ function createAnnualLeaveAutomation({
                 (service.leaveDate || '') !== (person.leave_date || ''))
         )
             return '年資或到離職日有變更，請先核對本段任職';
-        if (advance(cfg) && !account && person.hire_date < cfg.start && cfg.priorFullSettled &&
-            !cfg.confirmedRoster?.some(r => r.employeeId === person.id && r.hireDate === person.hire_date))
-            return '此人未納入已核實舊年度結清名單，請重新試算並確認。';
         if (account && advance(account) !== advance(cfg)) return '既有權利帳的給假方式不同，請先核對原帳與結清來源';
         if (account && (!service || account.cutoverDate < cfg.start)) return '已有啟用前權利帳，請核對原帳後個別管理';
         if (!account && service && service.cutoverDate !== later(person.hire_date, cfg.start))
@@ -117,6 +137,15 @@ function createAnnualLeaveAutomation({
             sql.prepare('SELECT 1 FROM leave_entitlement_employee_epochs WHERE employee_id=?').get(person.id)
         )
             return '工號曾移除或重用，請先核對任職';
+        if (cashout(cfg) && !account && sql.prepare(
+            'SELECT 1 FROM leave_entitlements WHERE employee_id=? AND leave_type_id=? AND year<?'
+        ).get(person.id, cfg.leaveTypeId, cfg.year))
+            return '已有人工特休額度，請另行核對，未覆寫原帳。';
+        if (advance(cfg) && !account && person.hire_date < cfg.start && (cfg.priorFullSettled || (cashout(cfg) && cfg.confirmedRoster)) &&
+            !cfg.confirmedRoster?.some(r => r.employeeId === person.id && r.hireDate === person.hire_date))
+            return cashout(cfg) ? '此任職段未納入舊年度折現不遞延名單，請重核後再納入。' :
+                '此人未納入已核實舊年度結清名單，請重新試算並確認。';
+        if (cashout(cfg)) return pending.issue || '';
         if (
             !account &&
             sql
@@ -186,7 +215,8 @@ function createAnnualLeaveAutomation({
                 if (!due && (active || added)) continue;
                 const plan = prepareAuto(
                     { policyId: policy.id, employeeIds: [employeeId], year: y, asOf, reason: '年資資格自動給假',
-                        priorFullSettled: advance(cfg) && (simulate || cfg.priorFullSettled === true) },
+                        priorCashout: cashout(cfg),
+                        priorFullSettled: advance(cfg) && !cashout(cfg) && (simulate || cfg.priorFullSettled === true) },
                     begins ? cfg.start : null
                 );
                 const row = plan.rows[0];
@@ -245,7 +275,7 @@ function createAnnualLeaveAutomation({
                 .map((a) => [a.employeeId, a])
         );
         const batchId = randomUUID(),
-            rows = [];
+            rows = [], reminders = new Map();
         let addedLots = 0,
             created = 0;
         for (const person of staff()) {
@@ -259,7 +289,9 @@ function createAnnualLeaveAutomation({
                 status: 'review',
             };
             rows.push(row);
-            const issue = classify(person, old, account, cfg, asOf);
+            const pending = prior(person, cfg);
+            if (simulate && pending.warning) reminders.set(person.id, pending.warning);
+            const issue = classify(person, old, account, cfg, asOf, pending);
             if (issue) {
                 row.warning = issue;
                 continue;
@@ -304,6 +336,10 @@ function createAnnualLeaveAutomation({
             for (const row of rows) save.run(row.employeeId, row.hireDate, JSON.stringify(row));
             sql.prepare('UPDATE annual_leave_automation SET last_run=? WHERE id=1').run(asOf);
         }
+        // Combine only for the preview / export and confirmation audit. Status reads live reminders.
+        for (const row of rows) {
+            if (reminders.has(row.employeeId)) row.warning = combine(row.warning, reminders.get(row.employeeId));
+        }
         return { asOf, rows, count, addedLots, created, ...(mode === 'confirm' ? { batchId } : {}) };
     }
 
@@ -326,7 +362,8 @@ function createAnnualLeaveAutomation({
         for (const [id, p] of confirmations) if (p.expiry < now()) confirmations.delete(id);
         if (confirmations.size >= 24) confirmations.delete(confirmations.keys().next().value);
         confirmations.set(token, { cfg, asOf, rev, expiry: now() + 900000, owner: hash(ctx), result });
-        return { ...result, token, config: cfg, canConfirm: cfg.start <= today() && result.count > 0 };
+        return { ...result, token, config: cfg, canConfirm: cfg.start <= today() && result.count > 0,
+            canSchedule: cashout(cfg) && !config() && cfg.start > today() && result.count > 0 };
     }
     function resolve(token, ctx) {
         const p = confirmations.get(token);
@@ -334,22 +371,73 @@ function createAnnualLeaveAutomation({
             fail('預覽已過期或資料已變更，請重新試算。', 409);
         return p;
     }
-    function confirm(body, audit, ctx) {
-        if (body.confirm !== true || body.settled !== true) fail('請先確認前期已結清，例外名單已分開。');
-        const result = sql.transaction(() => {
-            const p = resolve(body.token, ctx);
-            if (p.cfg.start > today()) fail('尚未到啟用年度，現在只可預覽。');
-            if (!p.result.count) fail('本次沒有可自動建立的人員。');
+    function confirmedSettings(p, body) {
+        if (!p.result.count) fail('本次沒有可自動建立的人員。');
+        if (body.confirm !== true) fail('請明確確認本次自動給假設定。');
+        if (cashout(p.cfg)) {
+            if (body.priorCashout !== true)
+                fail('請確認前期整筆給假、全數折現不遞延，待審另核折現，例外另行處理。');
+        } else {
+            if (body.settled !== true) fail('請先確認前期已結清，例外名單已分開。');
             if (advance(p.cfg) && body.priorFullSettled !== true)
                 fail('請明確確認前期確已整筆給假、全部結清且無遞延，例外人員另行核對。');
+        }
+        if (!advance(p.cfg)) return p.cfg;
+        return {
+            ...p.cfg,
+            ...(!cashout(p.cfg) ? { priorFullSettled: true } : {}),
+            confirmedRoster: p.result.rows.filter((r) => r.status === 'ready' && r.hireDate < p.cfg.start)
+                .map((r) => ({ employeeId: r.employeeId, hireDate: r.hireDate })),
+        };
+    }
+    const saveConfig = (cfg) => sql.prepare('INSERT OR REPLACE INTO annual_leave_automation VALUES (1,?,?)')
+        .run(JSON.stringify(cfg), '');
+    function schedule(body, audit, ctx) {
+        const result = sql.transaction(() => {
+            const p = resolve(body.token, ctx);
+            if (config() || !cashout(p.cfg) || p.cfg.start <= today())
+                fail('僅可預約尚未啟用的未來元旦整筆預給制度。', 409);
+            const reserved = {
+                ...confirmedSettings(p, body),
+                enabled: false,
+                scheduled: true,
+                scheduledAt: now(),
+                scheduledBy: ctx.actorId,
+                scheduleId: randomUUID(),
+                policyHash: hash(store.policies().find((policy) => policy.id === p.cfg.policyId)),
+            };
+            const issue = scheduleIssue(reserved);
+            if (issue) fail(issue, 409);
+            saveConfig(reserved);
+            entryAudit(audit, 'annual_leave_auto_schedule', reserved.scheduleId, null, reserved,
+                '預約 ' + reserved.start + ' 依元旦預給制度自動啟用，前期折現不遞延，待審另核。尚未入帳。');
+            return { scheduled: true, start: reserved.start, count: p.result.count };
+        })();
+        confirmations.clear();
+        return result;
+    }
+    function cancel(body, audit) {
+        sql.transaction(() => {
             const old = config();
-            const confirmed = advance(p.cfg) ? {
-                ...p.cfg,
-                priorFullSettled: true,
-                confirmedRoster: p.result.rows.filter(r => r.status === 'ready' && r.hireDate < p.cfg.start)
-                    .map(r => ({ employeeId: r.employeeId, hireDate: r.hireDate })),
-            } : p.cfg;
-            sql.prepare('INSERT OR REPLACE INTO annual_leave_automation VALUES (1,?,?)').run(JSON.stringify(confirmed), '');
+            if (!old?.scheduled || old.enabled || body.confirm !== true || body.revision !== store.revision())
+                fail('預約或名冊資料已變更，請重新整理後確認取消。', 409);
+            if (today() >= old.start && !scheduleIssue(old))
+                fail('已到預約生效日，請重新整理核對執行狀態。', 409);
+            sql.prepare('DELETE FROM annual_leave_automation WHERE id=1').run();
+            entryAudit(audit, 'annual_leave_auto_cancel', old.scheduleId, old, null,
+                '取消 ' + old.start + ' 自動啟用預約，改回手動，未更動年資及額度。');
+        })();
+        confirmations.clear();
+    }
+    function confirm(body, audit, ctx) {
+        const result = sql.transaction(() => {
+            const p = resolve(body.token, ctx);
+            if (p.cfg.start > today()) fail('尚未到啟用年度，現在只可預覽或另選預約。');
+            const old = config();
+            if (old?.scheduled) fail('已有預約，請先重新整理。', 409);
+            const confirmed = confirmedSettings(p, body);
+            if (cashout(confirmed)) confirmed.activatedOn = old?.activatedOn || today();
+            saveConfig(confirmed);
             const { batchId, ...result } = run(p.cfg, p.asOf, audit, 'confirm');
             if (hash(result) !== hash(p.result)) fail('對帳結果已變更，請重新試算。', 409);
             const summary = {
@@ -364,8 +452,9 @@ function createAnnualLeaveAutomation({
                 'annual_leave_auto_start',
                 batchId,
                 old,
-                { ...confirmed, ...summary, settled: true, rows: result.rows },
-                advance(p.cfg) ? '確認前期整筆結清無遞延，保留原到職日，適用元旦預給。' : '確認自動給假範圍及前期結清，保留原到職日與跨年配置'
+                { ...confirmed, ...summary, ...(!cashout(confirmed) ? { settled: true } : {}), rows: result.rows },
+                cashout(confirmed) ? '確認前期整筆給假、折現不遞延，待審另核，適用元旦預給。' :
+                    advance(p.cfg) ? '確認前期整筆結清無遞延，保留原到職日，適用元旦預給。' : '確認自動給假範圍及前期結清，保留原到職日與跨年配置'
             );
             return summary;
         })();
@@ -383,11 +472,29 @@ function createAnnualLeaveAutomation({
             entryAudit(audit, 'annual_leave_auto_pause', '1', old, cfg, '暫停自動給假，已入帳資料不動');
         })();
     }
+    // Startup, the desktop minute timer and roster updates all pass here. Lock and
+    // re-read before activating so a cancelled reservation cannot be replayed.
     function tick({ daily = false } = {}) {
-        const cfg = config();
-        if (!cfg?.enabled || cfg.start > today() || (daily && cfg.lastRun === today())) return null;
+        const due = (cfg, day) => cfg && cfg.start <= day &&
+            (cfg.scheduled || (cfg.enabled && (!daily || cfg.lastRun !== day)));
         try {
-            return sql.transaction(() => run(cfg, today(), systemAudit))();
+            if (!due(config(), today())) return null;
+            return sql.transaction(() => {
+                const cfg = config(), day = today();
+                if (!due(cfg, day)) return null;
+                if (!cfg.scheduled) return run(cfg, day, systemAudit);
+                const issue = scheduleIssue(cfg);
+                if (issue) return { error: issue };
+                const { lastRun, ...active } = cfg;
+                Object.assign(active, { enabled: true, scheduled: false, activatedOn: day, activatedAt: now() });
+                saveConfig(active);
+                // Persist only the authorized scope and settings. Recalculate all grants and charges now.
+                const result = run(active, day, systemAudit);
+                entryAudit(systemAudit, 'annual_leave_auto_start', cfg.scheduleId, cfg, {
+                    ...active, count: result.count, addedLots: result.addedLots, created: result.created,
+                }, '依預約啟用元旦預給，按現況重核名冊及假單，前期折現不遞延，待審另核。');
+                return result;
+            }).immediate();
         } catch (error) {
             // The timer must not break login or roll back roster updates. A failed date is retried.
             console.error('自動特休尚未完成', error.message);
@@ -482,6 +589,6 @@ function createAnnualLeaveAutomation({
             warnings: [...warnings],
         };
     }
-    return { preview, confirm, workbook, pause, status, tick, qualification };
+    return { preview, confirm, schedule, cancel, workbook, pause, status, tick, qualification };
 }
 module.exports = { createAnnualLeaveAutomation };
